@@ -44,13 +44,9 @@ rousway/
     ├── rousway-display
     ├── rousway-keyboard
     ├── rousway-launcher
-    ├── rousway-monitor
     ├── rousway-perfiles
     ├── rousway-player
-    ├── rousway-powermenu
     ├── rousway-theme
-    ├── rousway-updater
-    ├── rousway-update.sh
     ├── rousway-wallpaper
     └── rousway-wallpaper-restore
 ~~~
@@ -81,17 +77,15 @@ Los backups (`*.bak`, `*.bak-*`, `*.bak.*`) y `__pycache__/` están fuera del re
 
 **`scripts/`** — Los scripts propios, pensados para `/usr/local/bin` (o `~/.local/bin`). Son los que llamo desde Sway o Waybar:
 
-- `rousway-display` / `rousway-monitor` — pantallas.
+- `rousway-display` — pantallas.
 - `rousway-keyboard` — layout de teclado.
 - `rousway-audiocontrol` — volumen y dispositivos.
 - `rousway-calendar` — calendario rápido.
 - `rousway-launcher` — lanzador de aplicaciones.
-- `rousway-powermenu` — apagar, reiniciar, suspender, logout.
 - `rousway-theme` — tema GTK / iconos.
 - `rousway-wallpaper` / `rousway-wallpaper-restore` — wallpaper.
 - `rousway-player` — reproducción.
 - `rousway-perfiles` — perfiles de energía.
-- `rousway-updater` / `rousway-update.sh` — actualizar sistema y dotfiles.
 
 Antes de ejecutar cualquiera, abrilo y mirá qué hace. Algunos usan `sudo`, otros tocan archivos de config, otros cambian cosas del sistema. Están hechos para mi máquina.
 
@@ -512,3 +506,20 @@ MIT. Podés copiar, modificar y redistribuir lo que quieras, sin garantía de ni
 Todo armado por mí (Brayan Roussel), con Sway, Waybar, Foot y Fastfetch de base, más los scripts que fui escribiendo según lo que necesitaba.
 
 Repo: https://github.com/brayanroussel/rousway
+
+---
+
+## Capturas
+
+![Captura 1](screenshots/01-captura.png)
+![Captura 2](screenshots/02-captura.png)
+![Captura 3](screenshots/03-captura.png)
+![Captura 4](screenshots/04-captura.png)
+![Captura 5](screenshots/05-captura.png)
+![Captura 6](screenshots/06-captura.png)
+![Captura 7](screenshots/07-captura.png)
+![Captura 8](screenshots/08-captura.png)
+![Captura 9](screenshots/09-captura.png)
+
+---
+
