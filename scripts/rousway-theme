@@ -1,0 +1,728 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""RousWay Theme - Selector de temas global para RousWay."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib
+
+
+PALETTES = {
+    "pink_rousway": {
+        "bg": "#16060c", "card": "#1c0a12", "card_dark": "#220c16",
+        "card_hover": "#2a1018", "card_focus": "#2e121c", "card_sel": "#3a1a26",
+        "border": "#3a1828", "border_acc": "#822d41",
+        "accent": "#ff9aad", "bright": "#ff9aad",
+        "text": "#e8c5cd", "text_b": "#f0b9c6", "text_bb": "#f2dfe5",
+        "inactive": "#70404d", "muted": "#bd7188", "mid": "#ff9aad",
+        "battery": "#ff9aad", "pulse": "#ff9aad", "clock": "#ff9aad",
+        "urgent": "#ff6b81", "tooltip_tx": "#f2dfe5",
+        "unfocused": "#8a5a6a", "urgent_bg": "#2a0a14",
+    },
+    "dark_gold": {
+        "bg": "#0a0802", "card": "#14100a", "card_dark": "#1a1408",
+        "card_hover": "#1c1608", "card_focus": "#1f1809", "card_sel": "#2a2008",
+        "border": "#3a2f0a", "border_acc": "#8b6914",
+        "accent": "#ffd966", "bright": "#ffd966",
+        "text": "#e8d9a0", "text_b": "#faeab8", "text_bb": "#fff8e0",
+        "inactive": "#6b5a1e", "muted": "#b8860b", "mid": "#ffd966",
+        "battery": "#ffd966", "pulse": "#ffd966", "clock": "#ffd966",
+        "urgent": "#ffb347", "tooltip_tx": "#f5e6b8",
+        "unfocused": "#b8a060", "urgent_bg": "#2a1f08",
+    },
+    "wine_red": {
+        "bg": "#0a0202", "card": "#180808", "card_dark": "#1e0a0a",
+        "card_hover": "#220c0c", "card_focus": "#251010", "card_sel": "#2e1414",
+        "border": "#3a0f0f", "border_acc": "#8b1e1e",
+        "accent": "#ff5555", "bright": "#ff5555",
+        "text": "#e8c0c0", "text_b": "#fad0d0", "text_bb": "#ffe8e8",
+        "inactive": "#5a1e1e", "muted": "#b84040", "mid": "#ff5555",
+        "battery": "#ff5555", "pulse": "#ff5555", "clock": "#ff5555",
+        "urgent": "#ff8844", "tooltip_tx": "#f5d8d8",
+        "unfocused": "#a87878", "urgent_bg": "#2a1008",
+    },
+    "blue_future": {
+        "bg": "#020810", "card": "#0a141c", "card_dark": "#0e1a24",
+        "card_hover": "#102028", "card_focus": "#142530", "card_sel": "#183040",
+        "border": "#0f2a3a", "border_acc": "#1e6a8b",
+        "accent": "#4de6ff", "bright": "#4de6ff",
+        "text": "#a0d9e8", "text_b": "#b8e8fa", "text_bb": "#e0f8ff",
+        "inactive": "#1e5a6b", "muted": "#0b86b8", "mid": "#4de6ff",
+        "battery": "#4de6ff", "pulse": "#4de6ff", "clock": "#4de6ff",
+        "urgent": "#ff6688", "tooltip_tx": "#c8e8f5",
+        "unfocused": "#5a8a9a", "urgent_bg": "#2a0818",
+    },
+    "purple_future": {
+        "bg": "#08020e", "card": "#12081a", "card_dark": "#180a1e",
+        "card_hover": "#1a0c22", "card_focus": "#1e1025", "card_sel": "#251430",
+        "border": "#2a0f3a", "border_acc": "#6a1e8b",
+        "accent": "#d477ff", "bright": "#d477ff",
+        "text": "#d9b8e8", "text_b": "#e8d0fa", "text_bb": "#f8eaff",
+        "inactive": "#5a2e6b", "muted": "#8b0b9b", "mid": "#d477ff",
+        "battery": "#d477ff", "pulse": "#d477ff", "clock": "#d477ff",
+        "urgent": "#ff88cc", "tooltip_tx": "#e0c8f5",
+        "unfocused": "#8a5a9a", "urgent_bg": "#1a0828",
+    },
+    "green_future": {
+        "bg": "#020e06", "card": "#081a0c", "card_dark": "#0a1e10",
+        "card_hover": "#0c2214", "card_focus": "#102818", "card_sel": "#143020",
+        "border": "#0f3a1e", "border_acc": "#1e8b45",
+        "accent": "#4dffaa", "bright": "#4dffaa",
+        "text": "#a0e8b8", "text_b": "#b8fad0", "text_bb": "#e0fff0",
+        "inactive": "#1e6b3a", "muted": "#0bb86b", "mid": "#4dffaa",
+        "battery": "#4dffaa", "pulse": "#4dffaa", "clock": "#4dffaa",
+        "urgent": "#ffcc44", "tooltip_tx": "#c8f5d8",
+        "unfocused": "#5a9a78", "urgent_bg": "#281a08",
+    },
+}
+
+THEME_META = {
+    "pink_rousway":  "PINK ROUSWAY",
+    "dark_gold":     "DARK GOLD",
+    "wine_red":      "WINE RED",
+    "blue_future":   "BLUE FUTURISTIC",
+    "purple_future": "PURPLE FUTURISTIC",
+    "green_future":  "GREEN FUTURISTIC",
+}
+
+CONFIG_DIR = os.path.expanduser("~/.config/rousway-theme")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "current")
+
+USER_FILES = [
+    os.path.expanduser("~/.config/waybar/style.css"),
+    os.path.expanduser("~/.config/sway/config"),
+    os.path.expanduser("~/.config/foot/foot.ini"),
+]
+
+SYSTEM_FILES = [
+    "/usr/local/bin/rousway-perfiles",
+    "/usr/local/bin/rousway-keyboard",
+    "/usr/local/bin/rousway-display",
+    "/usr/local/bin/rousway-launcher",
+    "/usr/local/bin/rousway-wallpaper",
+    "/usr/local/bin/rousway-audiocontrol",
+    "/usr/local/bin/rousway-powermenu",
+    "/usr/local/bin/rousway-player",
+    "/usr/local/bin/rousway-calendar",
+    "/usr/local/bin/rousway-updater",
+    "/usr/local/bin/rousway-monitor",
+]
+
+EXPLICIT_EXTRA_SLOTS = {
+    "#00d4ff": "accent",
+    "#4ac8e0": "bright",
+    "#00a8d0": "muted",
+    "#70e0f0": "bright",
+    "#ffcc33": "bright",
+    "#ffe680": "text_bb",
+}
+
+CAVA_CONFIG = os.path.expanduser("~/.config/rousway-theme/cava_colors.json")
+
+HEX_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
+RGBA_RE = re.compile(r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)")
+FOOT_HEX_RE = re.compile(r"(?<![0-9a-fA-F#])([0-9a-fA-F]{6})(?![0-9a-fA-F])")
+
+
+def hex_to_rgb(h):
+    h = h.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def rgb_to_hex(r, g, b):
+    return "#{:02x}{:02x}{:02x}".format(int(r), int(g), int(b))
+
+
+def build_color_to_slot():
+    m = {}
+    for pal in PALETTES.values():
+        for slot, hexval in pal.items():
+            m.setdefault(hexval.lower(), set()).add(slot)
+    return m
+
+
+COLOR_TO_SLOT = build_color_to_slot()
+
+
+def save_cava_colors(theme_id):
+    pal = PALETTES[theme_id]
+    colors = {
+        "level_0": pal["border"],
+        "level_1": pal["border_acc"],
+        "level_2": pal["accent"],
+        "level_3": pal["bright"],
+        "bg":      pal["card"],
+    }
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CAVA_CONFIG, "w") as f:
+            json.dump(colors, f, indent=2)
+    except Exception as e:
+        print(f"rousway-theme: {e}", file=sys.stderr)
+
+
+def build_universal_mapping(dst_theme):
+    dst = PALETTES[dst_theme]
+    pref = (
+        "accent", "bright", "battery", "pulse", "clock", "mid",
+        "text_bb", "text_b", "text",
+        "border_acc", "border",
+        "card_sel", "card_focus", "card_hover", "card_dark", "card",
+        "bg",
+        "urgent", "inactive", "muted", "unfocused", "tooltip_tx",
+        "urgent_bg",
+    )
+    mapping = {}
+    for hexval, slots in COLOR_TO_SLOT.items():
+        for s in pref:
+            if s in slots and s in dst:
+                mapping[hexval] = dst[s]
+                break
+    return mapping
+
+
+def build_enhanced_mapping(dst_theme):
+    mapping = build_universal_mapping(dst_theme)
+    dst = PALETTES[dst_theme]
+    for hexval, slot in EXPLICIT_EXTRA_SLOTS.items():
+        if hexval not in mapping and slot in dst:
+            mapping[hexval] = dst[slot]
+    return mapping
+
+
+def is_foot_file(path):
+    return path.endswith("foot.ini")
+
+
+def replace_colors(text, mapping, is_foot=False):
+    def repl_hex(m):
+        return mapping.get("#" + m.group(1).lower(), m.group(0))
+    text = HEX_RE.sub(repl_hex, text)
+
+    def repl_rgba(m):
+        r, g, b, a = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+        hex_orig = rgb_to_hex(r, g, b).lower()
+        if hex_orig in mapping:
+            nr, ng, nb = hex_to_rgb(mapping[hex_orig])
+            return "rgba({}, {}, {}, {})".format(nr, ng, nb, a)
+        return m.group(0)
+    text = RGBA_RE.sub(repl_rgba, text)
+
+    if is_foot:
+        def repl_foot(m):
+            val = m.group(1).lower()
+            new = mapping.get("#" + val)
+            if new:
+                return new.lstrip("#")
+            return m.group(0)
+        text = FOOT_HEX_RE.sub(repl_foot, text)
+
+    return text
+
+
+def load_current_theme():
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE) as f:
+                t = f.read().strip()
+            if t in PALETTES:
+                return t
+    except Exception:
+        pass
+    return "pink_rousway"
+
+
+def save_current_theme(theme_id):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            f.write(theme_id)
+    except Exception as e:
+        print(f"rousway-theme: {e}", file=sys.stderr)
+
+
+def transform_user_file(path, mapping):
+    if not os.path.exists(path):
+        return True, "[--] {} (no existe)".format(path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            content = f.read()
+        new_content = replace_colors(content, mapping, is_foot=is_foot_file(path))
+        if new_content == content:
+            return True, "[=] {}".format(path)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        return True, "[OK] {}".format(path)
+    except Exception as e:
+        return False, "[X] {}: {}".format(path, e)
+
+
+def transform_system_file(path, mapping):
+    if not os.path.exists(path):
+        return True, "[--] {} (no existe)".format(path)
+    if os.access(path, os.W_OK):
+        return transform_user_file(path, mapping)
+    try:
+        r = subprocess.run(
+            ["sudo", "-n", "cat", path],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode != 0:
+            return False, "[X] No se pudo leer {}".format(path)
+        new_content = replace_colors(r.stdout, mapping, is_foot=is_foot_file(path))
+        if new_content == r.stdout:
+            return True, "[=] {}".format(path)
+        p = subprocess.run(
+            ["sudo", "-n", "tee", path],
+            input=new_content, text=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        if p.returncode != 0:
+            return False, "[X] No se pudo escribir {}".format(path)
+        return True, "[OK] {}".format(path)
+    except Exception as e:
+        return False, "[X] {}: {}".format(path, e)
+
+
+def build_selector_css(theme_id):
+    pal = PALETTES[theme_id]
+    base = """
+window.background, .rousway-window {{
+    background-color: {bg};
+    color: {text};
+}}
+box.rousway-content {{ background-color: {bg}; }}
+.rousway-header {{ background-color: transparent; min-height: 26px; }}
+.rousway-logo {{ color: {bright}; font-size: 14px; font-weight: 800; letter-spacing: 2px; }}
+.rousway-status {{ color: {inactive}; font-size: 9px; font-weight: 700; letter-spacing: 2px; }}
+.rousway-dot {{ color: {accent}; font-size: 9px; }}
+.rousway-card {{
+    background-color: {card};
+    border: 1px solid {border};
+    border-radius: 10px;
+    padding: 8px;
+}}
+.rousway-card:hover {{ background-color: {card_hover}; border-color: {inactive}; }}
+.rousway-card.active {{ background-color: {card_sel}; border-color: {accent}; }}
+.rousway-theme-name {{ color: {bright}; font-size: 11px; font-weight: 800; letter-spacing: 1px; }}
+.rousway-current {{ color: {accent}; font-size: 9px; font-weight: 800; letter-spacing: 2px; }}
+.rousway-log {{
+    background-color: {card};
+    color: {text_b};
+    border: 1px solid {border};
+    border-radius: 10px;
+    font-family: "Monospace", "Symbols Nerd Font Mono";
+    font-size: 9px;
+    padding: 4px;
+}}
+.rousway-btn {{
+    background-color: {border};
+    color: {bright};
+    border: 1px solid {border_acc};
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 12px;
+}}
+.rousway-btn:hover {{ background-color: {inactive}; color: {text_bb}; border-color: {accent}; }}
+.rousway-footer {{ color: {inactive}; font-size: 9px; letter-spacing: 1px; }}
+.rousway-dialog-title {{ color: {bright}; font-size: 14px; font-weight: 800; }}
+.rousway-dialog-desc {{ color: {text}; font-size: 12px; }}
+progressbar.rousway-progress trough {{ background-color: {card}; border-radius: 5px; min-height: 8px; }}
+progressbar.rousway-progress progress {{ background-color: {accent}; border-radius: 5px; min-height: 8px; }}
+""".format(**pal)
+    swatches = []
+    for tid, p in PALETTES.items():
+        for slot in ("bg", "accent", "bright", "text"):
+            swatches.append(
+                ".swatch-{}-{} {{ background-color: {}; border-radius: 5px; min-height: 22px; }}".format(
+                    tid, slot, p[slot])
+            )
+    return base + "\n" + "\n".join(swatches)
+
+
+LOG_MAX_LINES = 300
+
+
+class RousWayTheme(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.ThemeSelector",
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
+        )
+        self.window = None
+        self.is_running = False
+        self.cards = {}
+        self.current_theme = load_current_theme()
+        self._css_provider = None
+
+    def do_activate(self):
+        if self.window is None:
+            self._build_window()
+        save_cava_colors(self.current_theme)
+        self._refresh_active()
+        self.window.set_visible(True)
+        self.window.present()
+
+    def _build_window(self):
+        self.window = Gtk.Window(application=self)
+        self.window.set_title("RousWay Theme")
+        self.window.set_default_size(560, 430)
+        self.window.set_resizable(False)
+        self.window.set_decorated(False)
+        self.window.add_css_class("rousway-window")
+        self.window.connect("close-request", self._on_close_request)
+
+        self._install_css(self.current_theme)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.add_css_class("rousway-content")
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+        self.window.set_child(content)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("rousway-header")
+        content.append(header)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("rousway-logo")
+        header.append(logo)
+
+        dot = Gtk.Label(label="*")
+        dot.add_css_class("rousway-dot")
+        header.append(dot)
+
+        sp = Gtk.Box()
+        sp.set_hexpand(True)
+        header.append(sp)
+
+        status = Gtk.Label(label="THEME SELECTOR")
+        status.add_css_class("rousway-status")
+        header.append(status)
+
+        grid = Gtk.Grid()
+        grid.set_column_homogeneous(True)
+        grid.set_row_homogeneous(True)
+        grid.set_column_spacing(7)
+        grid.set_row_spacing(7)
+        content.append(grid)
+
+        theme_order = ("pink_rousway", "dark_gold", "wine_red",
+                       "blue_future", "purple_future", "green_future")
+        positions = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
+        for tid, (col, row) in zip(theme_order, positions):
+            card = self._build_card(tid)
+            self.cards[tid] = card
+            grid.attach(card, col, row, 1, 1)
+
+        log_frame = Gtk.Frame()
+        log_frame.add_css_class("rousway-log")
+        log_frame.set_size_request(-1, 72)
+        content.append(log_frame)
+
+        log_scroll = Gtk.ScrolledWindow()
+        log_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        log_frame.set_child(log_scroll)
+
+        self.text_view = Gtk.TextView()
+        self.text_view.set_editable(False)
+        self.text_view.set_cursor_visible(False)
+        self.text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.text_view.set_monospace(True)
+        self.text_buffer = self.text_view.get_buffer()
+        log_scroll.set_child(self.text_view)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        content.append(footer)
+
+        help_lbl = Gtk.Label(label="CLICK EN UN TEMA PARA APLICARLO - ESC: CERRAR")
+        help_lbl.add_css_class("rousway-footer")
+        footer.append(help_lbl)
+
+        spf = Gtk.Box()
+        spf.set_hexpand(True)
+        footer.append(spf)
+
+        self.progress = Gtk.ProgressBar()
+        self.progress.add_css_class("rousway-progress")
+        self.progress.set_size_request(160, -1)
+        footer.append(self.progress)
+
+        close_btn = Gtk.Button(label="CERRAR")
+        close_btn.add_css_class("rousway-btn")
+        close_btn.connect("clicked", lambda b: self._quit())
+        footer.append(close_btn)
+
+        key = Gtk.EventControllerKey.new()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
+
+        self._log("Tema actual: {}\n\n".format(THEME_META[self.current_theme]))
+
+    def _install_css(self, theme_id):
+        display = Gdk.Display.get_default()
+        if self._css_provider is not None:
+            try:
+                Gtk.StyleContext.remove_provider_for_display(display, self._css_provider)
+            except Exception:
+                pass
+        provider = Gtk.CssProvider()
+        provider.load_from_data(build_selector_css(theme_id).encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self._css_provider = provider
+
+    def _build_card(self, theme_id):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("rousway-card")
+        card.theme_id = theme_id
+
+        name_lbl = Gtk.Label(label=THEME_META[theme_id], xalign=0)
+        name_lbl.add_css_class("rousway-theme-name")
+        card.append(name_lbl)
+
+        sw_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        sw_box.set_homogeneous(True)
+        card.append(sw_box)
+        for slot in ("bg", "accent", "bright", "text"):
+            sw = Gtk.Box()
+            sw.add_css_class("swatch-{}-{}".format(theme_id, slot))
+            sw_box.append(sw)
+
+        current_lbl = Gtk.Label(label="")
+        current_lbl.add_css_class("rousway-current")
+        current_lbl.set_xalign(0)
+        current_lbl.set_visible(False)
+        card.append(current_lbl)
+        card.current_lbl = current_lbl
+
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.connect(
+            "released",
+            lambda g, n, x, y, tid=theme_id: self._on_card_clicked(tid),
+        )
+        card.add_controller(click)
+        card.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+        return card
+
+    def _refresh_active(self):
+        for tid, card in self.cards.items():
+            card.remove_css_class("active")
+            if tid == self.current_theme:
+                card.add_css_class("active")
+                card.current_lbl.set_text("* ACTIVO")
+                card.current_lbl.set_visible(True)
+            else:
+                card.current_lbl.set_visible(False)
+            card.queue_draw()
+
+    def _log(self, text):
+        GLib.idle_add(self._log_idle, text)
+
+    def _log_idle(self, text):
+        buf = self.text_buffer
+        buf.insert(buf.get_end_iter(), text)
+        if buf.get_line_count() > LOG_MAX_LINES:
+            start = buf.get_start_iter()
+            cut = buf.get_iter_at_line(buf.get_line_count() - LOG_MAX_LINES)
+            buf.delete(start, cut)
+        end = buf.get_end_iter()
+        self.text_view.scroll_to_iter(end, 0.0, False, 0.0, 1.0)
+        return False
+
+    def _clear_log(self):
+        GLib.idle_add(self._clear_log_idle)
+
+    def _clear_log_idle(self):
+        self.text_buffer.set_text("")
+        return False
+
+    def _on_card_clicked(self, theme_id):
+        if self.is_running:
+            return
+        if theme_id == self.current_theme:
+            self._log("'{}' ya esta activo.\n".format(THEME_META[theme_id]))
+            return
+        self._confirm(theme_id)
+
+    def _confirm(self, theme_id):
+        dialog = Gtk.Window(transient_for=self.window, modal=True)
+        dialog.set_default_size(400, 180)
+        dialog.set_resizable(False)
+        dialog.set_decorated(True)
+        dialog.set_title("RousWay - Confirmar")
+        dialog.add_css_class("rousway-window")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        dialog.set_child(box)
+
+        t = Gtk.Label(label="APLICAR: {}".format(THEME_META[theme_id]), xalign=0)
+        t.add_css_class("rousway-dialog-title")
+        box.append(t)
+
+        d = Gtk.Label(
+            label="Se cambiaran Waybar, Sway, Foot y scripts RousWay.",
+            xalign=0,
+        )
+        d.set_wrap(True)
+        d.set_max_width_chars(46)
+        d.add_css_class("rousway-dialog-desc")
+        box.append(d)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_box.set_halign(Gtk.Align.END)
+        box.append(btn_box)
+
+        cancel = Gtk.Button(label="CANCELAR")
+        cancel.add_css_class("rousway-btn")
+        cancel.connect("clicked", lambda b: dialog.destroy())
+        btn_box.append(cancel)
+
+        ok = Gtk.Button(label="APLICAR")
+        ok.add_css_class("rousway-btn")
+
+        def do(btn):
+            dialog.destroy()
+            self._start_apply(theme_id)
+        ok.connect("clicked", do)
+        btn_box.append(ok)
+
+        dialog.present()
+
+    def _start_apply(self, theme_id):
+        self.is_running = True
+        self._clear_log()
+        self._log("Aplicando {}...\n\n".format(THEME_META[theme_id]))
+        threading.Thread(
+            target=self._apply_worker,
+            args=(theme_id,),
+            daemon=True,
+        ).start()
+
+    def _apply_worker(self, new_theme):
+        try:
+            mapping = build_enhanced_mapping(new_theme)
+            total = len(USER_FILES) + len(SYSTEM_FILES)
+            done = 0
+            errors = 0
+            changed = 0
+
+            for path in USER_FILES:
+                ok, msg = transform_user_file(path, mapping)
+                if not ok:
+                    errors += 1
+                if "[OK]" in msg:
+                    changed += 1
+                self._log(msg + "\n")
+                done += 1
+                GLib.idle_add(self.progress.set_fraction, done / total)
+
+            for path in SYSTEM_FILES:
+                ok, msg = transform_system_file(path, mapping)
+                if not ok:
+                    errors += 1
+                if "[OK]" in msg:
+                    changed += 1
+                self._log(msg + "\n")
+                done += 1
+                GLib.idle_add(self.progress.set_fraction, done / total)
+
+            save_current_theme(new_theme)
+            save_cava_colors(new_theme)
+            self.current_theme = new_theme
+            GLib.idle_add(self._refresh_active)
+            GLib.idle_add(self._install_css, new_theme)
+
+            if errors == 0:
+                self._log("\n{} archivos actualizados. Recargando...\n".format(changed))
+            else:
+                self._log("\n{} actualizados, {} con error.\n".format(changed, errors))
+
+            self._reload_all()
+            self._log("[OK] Listo.\n")
+
+        except Exception as e:
+            self._log("\n[X] Error critico: {}\n".format(e))
+        finally:
+            self.is_running = False
+
+    def _reload_all(self):
+        try:
+            subprocess.run(
+                ["pkill", "-x", "waybar"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+        except Exception:
+            pass
+        try:
+            subprocess.run(
+                ["swaymsg", "reload"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except Exception:
+            pass
+        time.sleep(1.0)
+        try:
+            r = subprocess.run(
+                ["pgrep", "-x", "waybar"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            if r.returncode != 0:
+                subprocess.Popen(
+                    ["waybar"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+        except Exception:
+            pass
+
+    def _on_key(self, ctrl, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self._quit()
+            return True
+        return False
+
+    def _on_close_request(self, window):
+        if self.is_running:
+            self._log("\n[!] Aplicando tema... espera.\n")
+            return True
+        self._quit()
+        return True
+
+    def _quit(self):
+        if self.is_running:
+            self._log("\n[!] Aplicando tema... espera.\n")
+            return
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    RousWayTheme().run(sys.argv)

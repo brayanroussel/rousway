@@ -1,0 +1,11 @@
+#!/bin/bash
+# Restaura el último wallpaper elegido con RousWay Wallpaper Selector
+CONFIG="$HOME/.config/rousway-wallpaper/config.json"
+[ -f "$CONFIG" ] || exit 0
+
+WALL=$(python3 -c "import json;print(json.load(open('$CONFIG')).get('last_wallpaper',''))" 2>/dev/null)
+[ -n "$WALL" ] && [ -f "$WALL" ] || exit 0
+
+pkill -x swaybg 2>/dev/null
+sleep 0.2
+exec swaybg -i "$WALL" -m fill

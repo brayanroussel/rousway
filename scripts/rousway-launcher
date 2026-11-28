@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk
+
+
+CSS = """
+window.background,
+.rousway-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+}
+
+box.rousway-content {
+    background-color: #0a0202;
+}
+
+.rousway-header {
+    background-color: transparent;
+    min-height: 28px;
+}
+
+.rousway-logo {
+    color: #ff5555;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 4px;
+}
+
+.rousway-status {
+    color: #5a1e1e;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+.rousway-dot {
+    color: #ff5555;
+    font-size: 8px;
+}
+
+searchentry.rousway-search {
+    min-height: 42px;
+    background-color: #1e0a0a;
+    color: #ff5555;
+    border: 1px solid #5a1e1e;
+    border-radius: 10px;
+    padding: 0 12px;
+}
+
+searchentry.rousway-search:focus {
+    background-color: #251010;
+    color: #ffe8e8;
+    border-color: #ff5555;
+    box-shadow: none;
+}
+
+searchentry.rousway-search text {
+    background-color: transparent;
+    color: #ff5555;
+}
+
+searchentry.rousway-search placeholder {
+    color: #5a1e1e;
+}
+
+scrolledwindow.rousway-scroll,
+scrolledwindow.rousway-scroll viewport,
+list.rousway-list {
+    background-color: transparent;
+    border: none;
+}
+
+row.rousway-row {
+    background-color: transparent;
+    color: #e8c0c0;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    margin: 3px 0;
+    padding: 0;
+}
+
+row.rousway-row > box {
+    background-color: #180808;
+    color: #e8c0c0;
+    border-radius: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+}
+
+row.rousway-row:hover {
+    background-color: transparent;
+    border-color: #5a1e1e;
+}
+
+row.rousway-row:hover > box {
+    background-color: #220c0c;
+}
+
+row.rousway-row:selected {
+    background-color: transparent;
+    border-color: #ff5555;
+}
+
+row.rousway-row:selected > box {
+    background-color: #2e1414;
+}
+
+row.rousway-row:selected label.rousway-name {
+    color: #ffe8e8;
+    font-weight: 600;
+}
+
+row.rousway-row:selected image.rousway-icon {
+    color: #ff5555;
+}
+
+image.rousway-icon {
+    color: #b84040;
+}
+
+label.rousway-name {
+    color: #e8c0c0;
+    font-size: 13px;
+}
+
+.rousway-footer {
+    color: #5a1e1e;
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+
+.rousway-count {
+    color: #b84040;
+    font-size: 8px;
+}
+
+scrollbar slider {
+    background-color: #3a0f0f;
+    border-radius: 5px;
+    min-width: 4px;
+}
+
+scrollbar slider:hover {
+    background-color: #ff5555;
+}
+"""
+
+
+DESKTOP_DIRS = (
+    "/usr/share/applications",
+    "/var/lib/flatpak/exports/share/applications",
+    os.path.expanduser("~/.local/share/applications"),
+    os.path.expanduser("~/.local/share/flatpak/exports/share/applications"),
+)
+
+HIDDEN_NAMES = frozenset({
+    "debian reference",
+    "foot client",
+    "foot server",
+    "xterm",
+    "idle",
+    "idle (using python-3.13)",
+    "uxterm",
+    "thunar bulk rename",
+    "thunar settings",
+    "preferencias de thunar",
+    "cambio de nombre en masa",
+    "gnome-gtk-theme-setting",
+    "mpv media player",
+    "dispositivos y soportes extraíbles",
+    "ranger",
+    "input method",
+    "reproductor multimedia vlc",
+    "ibus preferences",
+    "preferencias de ibus",
+    "fresh",
+    "htop",
+    "captura de pantalla",
+    "configuración de red avanzada",
+    "configuración del terminal de xfce",
+    "imagemagick (color depth=q16)",
+    "preferencias del sistema de kde",
+    "fish",
+    "terminal de xfce",
+})
+
+HIDDEN_IDS = frozenset({
+    "footclient.desktop",
+    "footserver.desktop",
+    "thunar-bulk-rename.desktop",
+    "thunar-settings.desktop",
+    "htop.desktop",
+    "xfce4-screenshooter.desktop",
+    "alacritty.desktop",
+})
+
+
+def scan_apps():
+    apps = []
+    seen = set()
+    for directory in DESKTOP_DIRS:
+        try:
+            entries = os.listdir(directory)
+        except OSError:
+            continue
+        for filename in entries:
+            if not filename.endswith(".desktop"):
+                continue
+            if filename in seen:
+                continue
+            seen.add(filename)
+            if filename.lower() in HIDDEN_IDS:
+                continue
+            path = os.path.join(directory, filename)
+            try:
+                info = Gio.DesktopAppInfo.new_from_filename(path)
+                if not info or not info.should_show():
+                    continue
+                name = (info.get_display_name() or "").strip()
+                if not name:
+                    continue
+                lname = name.lower()
+                if lname in HIDDEN_NAMES:
+                    continue
+                app_id = (info.get_id() or filename).lower()
+                if app_id in HIDDEN_IDS:
+                    continue
+                icon = info.get_icon()
+                icon_name = icon.to_string() if icon else "application-x-executable"
+                apps.append({
+                    "name": name,
+                    "lname": lname,
+                    "info": info,
+                    "icon": icon_name,
+                })
+            except Exception:
+                continue
+    apps.sort(key=lambda a: a["lname"])
+    return apps
+
+
+class RousWay(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.Launcher",
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
+        )
+        self.window = None
+        self.apps = []
+        self.search = None
+        self.list = None
+        self.scroll = None
+        self.count = None
+
+    def do_activate(self):
+        if self.window is None:
+            self._build_window()
+            self.apps = scan_apps()
+            self._populate(self.apps)
+        self.search.set_text("")
+        self.window.set_visible(True)
+        self.window.present()
+        self.search.grab_focus()
+
+    def _build_window(self):
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("RousWay")
+        self.window.set_default_size(440, 690)
+        self.window.set_resizable(False)
+        self.window.set_decorated(False)
+        self.window.add_css_class("rousway-window")
+        self.window.connect("close-request", self._on_close_request)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        content.add_css_class("rousway-content")
+        content.set_margin_top(22)
+        content.set_margin_bottom(18)
+        content.set_margin_start(22)
+        content.set_margin_end(22)
+        self.window.set_child(content)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("rousway-header")
+        content.append(header)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("rousway-logo")
+        header.append(logo)
+
+        dot = Gtk.Label(label="\u25cf")
+        dot.add_css_class("rousway-dot")
+        header.append(dot)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        status = Gtk.Label(label="APPLICATIONS")
+        status.add_css_class("rousway-status")
+        header.append(status)
+
+        self.search = Gtk.SearchEntry()
+        self.search.add_css_class("rousway-search")
+        self.search.set_placeholder_text("Buscar aplicación...")
+        self.search.set_hexpand(True)
+        self.search.connect("search-changed", self._on_search)
+        self.search.connect("activate", self._on_search_activate)
+        content.append(self.search)
+
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_vexpand(True)
+        self.scroll.set_hexpand(True)
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.scroll.add_css_class("rousway-scroll")
+        content.append(self.scroll)
+
+        self.list = Gtk.ListBox()
+        self.list.add_css_class("rousway-list")
+        self.list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.list.connect("row-activated", self._on_row_activated)
+        self.scroll.set_child(self.list)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        content.append(footer)
+
+        hint = Gtk.Label(
+            label="\u2191 \u2193  NAVEGAR    \u00b7    ENTER  ABRIR    \u00b7    TAB  BUSCAR    \u00b7    ESC  CERRAR"
+        )
+        hint.add_css_class("rousway-footer")
+        footer.append(hint)
+
+        sp = Gtk.Box()
+        sp.set_hexpand(True)
+        footer.append(sp)
+
+        self.count = Gtk.Label(label="00")
+        self.count.add_css_class("rousway-count")
+        footer.append(self.count)
+
+        key = Gtk.EventControllerKey.new()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
+
+    def _populate(self, apps):
+        child = self.list.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.list.remove(child)
+            child = nxt
+
+        for app in apps:
+            row = Gtk.ListBoxRow()
+            row.add_css_class("rousway-row")
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            icon = Gtk.Image.new_from_icon_name(app["icon"])
+            icon.set_pixel_size(27)
+            icon.add_css_class("rousway-icon")
+            box.append(icon)
+            label = Gtk.Label(label=app["name"], xalign=0)
+            label.set_hexpand(True)
+            label.add_css_class("rousway-name")
+            box.append(label)
+            row.set_child(box)
+            row.app_info = app["info"]
+            self.list.append(row)
+
+        self.count.set_text(f"{len(apps):02d}")
+
+        if apps:
+            first = self.list.get_row_at_index(0)
+            if first:
+                self.list.select_row(first)
+
+    def _on_search(self, entry):
+        q = entry.get_text().strip().lower()
+        if not q:
+            results = self.apps
+        else:
+            words = q.split()
+            results = [a for a in self.apps if all(w in a["lname"] for w in words)]
+        self._populate(results)
+
+    def _on_search_activate(self, entry):
+        self._launch()
+
+    def _move(self, delta):
+        cur = self.list.get_selected_row()
+        if cur is None:
+            first = self.list.get_row_at_index(0)
+            if first:
+                self.list.select_row(first)
+            return
+        target = self.list.get_row_at_index(cur.get_index() + delta)
+        if target:
+            self.list.select_row(target)
+            self._scroll_to(target)
+
+    def _scroll_to(self, row):
+        if row is None:
+            return
+        adj = self.scroll.get_vadjustment()
+        top = bottom = None
+        try:
+            ok, bounds = row.compute_bounds(self.list)
+            if ok:
+                top = bounds.origin.y
+                bottom = top + bounds.size.height
+        except Exception:
+            pass
+        if top is None:
+            try:
+                alloc = row.get_allocation()
+                top = alloc.y
+                bottom = top + alloc.height
+            except Exception:
+                return
+        vtop = adj.get_value()
+        vbottom = vtop + adj.get_page_size()
+        if top < vtop:
+            adj.set_value(max(0, top))
+        elif bottom > vbottom:
+            upper = adj.get_upper() - adj.get_page_size()
+            adj.set_value(min(upper, bottom - adj.get_page_size()))
+
+    def _launch(self):
+        row = self.list.get_selected_row()
+        if row is None or not hasattr(row, "app_info"):
+            self._exit()
+            return
+        try:
+            ctx = Gdk.Display.get_default().get_app_launch_context()
+            row.app_info.launch([], ctx)
+        except Exception as e:
+            print(f"rousway-launcher: {e}", file=sys.stderr)
+        self._exit()
+
+    def _on_row_activated(self, listbox, row):
+        if row is None or not hasattr(row, "app_info"):
+            return
+        try:
+            ctx = Gdk.Display.get_default().get_app_launch_context()
+            row.app_info.launch([], ctx)
+        except Exception as e:
+            print(f"rousway-launcher: {e}", file=sys.stderr)
+        self._exit()
+
+    def _on_close_request(self, window):
+        self._exit()
+
+    def _on_key(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self._exit()
+            return True
+        if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            self.search.set_text("")
+            self.search.grab_focus()
+            return True
+        if keyval == Gdk.KEY_Down:
+            self._move(1)
+            return True
+        if keyval == Gdk.KEY_Up:
+            self._move(-1)
+            return True
+        if keyval == Gdk.KEY_Page_Down:
+            self._move(8)
+            return True
+        if keyval == Gdk.KEY_Page_Up:
+            self._move(-8)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._launch()
+            return True
+        return False
+
+    def _exit(self):
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    RousWay().run(sys.argv)

@@ -1,0 +1,743 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import os
+import sys
+import subprocess
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib
+
+
+def _find_battery():
+    base = "/sys/class/power_supply"
+    try:
+        for entry in sorted(os.listdir(base)):
+            if entry.startswith("BAT"):
+                return os.path.join(base, entry)
+    except Exception:
+        pass
+    return "/sys/class/power_supply/BAT0"
+
+
+BATTERY_PATH = _find_battery()
+
+PROFILES = [
+    ("performance", "Performance", "\U000F04C5"),
+    ("balanced",    "Balanced",    "\U000F075F"),
+    ("power-saver", "Power Saver", "\U000F0328"),
+]
+
+_s = Gtk.Settings.get_default()
+if _s:
+    _s.set_property("gtk-application-prefer-dark-theme", True)
+
+# Paleta base: blue_future — rousway-theme la retiñe al cambiar de tema
+CSS = """
+window.background,
+.rouperfiles-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+}
+
+box.rouperfiles-content {
+    background-color: #0a0202;
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    padding: 12px 12px;
+}
+
+/* ── Tarjeta batería ── */
+box.rouperfiles-battery {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+
+label.rouperfiles-battery-icon {
+    color: #ff5555;
+    font-size: 30px;
+    font-family: "Symbols Nerd Font";
+}
+
+label.rouperfiles-battery-pct {
+    color: #ff5555;
+    font-size: 26px;
+    font-weight: 800;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+label.rouperfiles-battery-status {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+label.rouperfiles-battery-energy {
+    color: #5a1e1e;
+    font-size: 9px;
+    letter-spacing: 0.3px;
+    font-family: "Symbols Nerd Font", monospace;
+    margin-top: 2px;
+}
+
+levelbar.rouperfiles-bar trough {
+    background-color: #1e0a0a;
+    border-radius: 2px;
+    min-height: 4px;
+    border: 1px solid #3a0f0f;
+}
+levelbar.rouperfiles-bar block.filled {
+    background-color: #ff5555;
+    border-radius: 2px;
+    min-height: 4px;
+    border: none;
+}
+
+/* ── Brillo ── */
+box.rouperfiles-brightness {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    padding: 10px 14px;
+}
+
+label.rouperfiles-bright-icon {
+    color: #ff5555;
+    font-size: 18px;
+    font-family: "Symbols Nerd Font";
+}
+
+label.rouperfiles-bright-label {
+    color: #e8c0c0;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+label.rouperfiles-bright-pct {
+    color: #ff5555;
+    font-size: 12px;
+    font-weight: 700;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+scale.rouperfiles-scale trough {
+    background-color: #1e0a0a;
+    border-radius: 3px;
+    min-height: 6px;
+    border: 1px solid #3a0f0f;
+}
+scale.rouperfiles-scale highlight {
+    background-color: #ff5555;
+    border-radius: 3px;
+    min-height: 6px;
+}
+scale.rouperfiles-scale slider {
+    background-color: #ff5555;
+    border: 1px solid #ff5555;
+    border-radius: 8px;
+    min-width: 14px;
+    min-height: 14px;
+}
+
+/* ── Título sección ── */
+label.rouperfiles-section {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin-top: 6px;
+    margin-bottom: 2px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+/* ── Lista perfiles ── */
+list.rouperfiles-list {
+    background-color: transparent;
+    border: none;
+}
+
+row.rouperfiles-row {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    margin: 2px 0;
+    padding: 0;
+}
+row.rouperfiles-row > box {
+    background-color: #180808;
+    border-radius: 10px;
+    min-height: 42px;
+    padding: 0 12px;
+}
+row.rouperfiles-row:hover {
+    background-color: transparent;
+    border-color: #5a1e1e;
+}
+row.rouperfiles-row:hover > box {
+    background-color: #220c0c;
+}
+row.rouperfiles-row:selected {
+    background-color: transparent;
+    border-color: #ff5555;
+}
+row.rouperfiles-row:selected > box {
+    background-color: #2e1414;
+}
+row.rouperfiles-row.active {
+    background-color: transparent;
+    border-color: #5a1e1e;
+}
+row.rouperfiles-row.active > box {
+    background-color: #2e1414;
+}
+
+label.rouperfiles-icon {
+    color: #ff5555;
+    font-size: 16px;
+    font-family: "Symbols Nerd Font";
+}
+row.rouperfiles-row.active label.rouperfiles-icon,
+row.rouperfiles-row:selected label.rouperfiles-icon {
+    color: #ffe8e8;
+}
+
+label.rouperfiles-name {
+    color: #e8c0c0;
+    font-size: 12px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+row.rouperfiles-row.active label.rouperfiles-name,
+row.rouperfiles-row:selected label.rouperfiles-name {
+    color: #ffe8e8;
+    font-weight: 600;
+}
+
+label.rouperfiles-check {
+    color: #ff5555;
+    font-size: 10px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+row.rouperfiles-row.active label.rouperfiles-check,
+row.rouperfiles-row:selected label.rouperfiles-check {
+    color: #ff5555;
+}
+
+label.rouperfiles-hint {
+    color: #5a1e1e;
+    font-size: 8px;
+    letter-spacing: 1px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+
+/* ── ROUSWAY COMPACT DESIGN ── */
+
+box.rouperfiles-content {
+    padding: 10px;
+}
+
+box.rouperfiles-battery {
+    border-radius: 10px;
+    padding: 8px 10px;
+}
+
+label.rouperfiles-battery-icon {
+    font-size: 24px;
+}
+
+label.rouperfiles-battery-pct {
+    font-family: "Sans";
+    font-size: 23px;
+    font-weight: 800;
+}
+
+label.rouperfiles-battery-status {
+    font-family: "Sans";
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+
+label.rouperfiles-battery-energy {
+    font-family: "Sans";
+    font-size: 8px;
+}
+
+box.rouperfiles-brightness {
+    border-radius: 10px;
+    padding: 7px 10px;
+}
+
+label.rouperfiles-bright-label {
+    font-family: "Sans";
+    font-size: 11px;
+    font-weight: 600;
+}
+
+label.rouperfiles-bright-pct {
+    font-family: "Sans";
+    font-size: 11px;
+    font-weight: 700;
+}
+
+label.rouperfiles-section {
+    font-family: "Sans";
+    font-size: 9px;
+    letter-spacing: 1.5px;
+    margin-top: 3px;
+    margin-bottom: 1px;
+}
+
+row.rouperfiles-row {
+    border-radius: 9px;
+    margin: 1px 0;
+}
+
+row.rouperfiles-row > box {
+    border-radius: 9px;
+    min-height: 36px;
+    padding: 0 9px;
+}
+
+label.rouperfiles-name {
+    font-family: "Sans";
+    font-size: 11px;
+    font-weight: 600;
+}
+
+label.rouperfiles-hint {
+    font-family: "Sans";
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+
+/* ── ROUSWAY HEADER ── */
+box.rousway-header {
+    background-color: transparent;
+    min-height: 28px;
+}
+
+label.rousway-logo {
+    color: #ff5555;
+    font-family: "Sans";
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+label.rousway-dot {
+    color: #ff5555;
+    font-size: 9px;
+}
+
+label.rousway-status {
+    color: #5a1e1e;
+    font-family: "Sans";
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+"""
+
+
+def read_battery():
+    cap, status, now, full = 0, "Unknown", 0.0, 0.0
+    try:
+        with open(f"{BATTERY_PATH}/capacity") as f:
+            cap = int(f.read().strip())
+    except Exception:
+        pass
+    try:
+        with open(f"{BATTERY_PATH}/status") as f:
+            status = f.read().strip()
+    except Exception:
+        pass
+    for now_f, full_f in (("energy_now", "energy_full"), ("charge_now", "charge_full")):
+        try:
+            with open(f"{BATTERY_PATH}/{now_f}") as f:
+                now = int(f.read().strip()) / 1_000_000
+            with open(f"{BATTERY_PATH}/{full_f}") as f:
+                full = int(f.read().strip()) / 1_000_000
+            break
+        except Exception:
+            continue
+    return cap, status, now, full
+
+
+def battery_glyph(cap, status):
+    if status == "Charging":
+        return "\U000F0084"
+    if status == "Full":
+        return "\U000F0079"
+    if cap >= 90: return "\U000F0079"
+    if cap >= 80: return "\U000F0082"
+    if cap >= 70: return "\U000F0081"
+    if cap >= 60: return "\U000F0080"
+    if cap >= 50: return "\U000F007F"
+    if cap >= 40: return "\U000F007E"
+    if cap >= 30: return "\U000F007D"
+    if cap >= 20: return "\U000F007C"
+    if cap >= 10: return "\U000F007B"
+    return "\U000F007A"
+
+
+def get_current_profile():
+    try:
+        return subprocess.check_output(
+            ["powerprofilesctl", "get"], text=True
+        ).strip()
+    except Exception:
+        return "balanced"
+
+
+def set_profile(name):
+    try:
+        subprocess.run(
+            ["powerprofilesctl", "set", name],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        return True
+    except subprocess.CalledProcessError as e:
+        print(f"Error al cambiar perfil: {e.stderr.decode()}", file=sys.stderr)
+        return False
+    except FileNotFoundError:
+        print("powerprofilesctl no instalado", file=sys.stderr)
+        return False
+
+
+def get_brightness():
+    try:
+        cur = int(subprocess.check_output(
+            ["brightnessctl", "get"], text=True).strip())
+        maxv = int(subprocess.check_output(
+            ["brightnessctl", "max"], text=True).strip())
+        if maxv > 0:
+            return int(round(cur * 100 / maxv))
+    except Exception:
+        pass
+    return 100
+
+
+def set_brightness(percent):
+    try:
+        subprocess.run(
+            ["brightnessctl", "set", f"{percent}%"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
+class RouPerfiles(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="com.rousway.Perfiles",
+                         flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.window = None
+        self.current_profile = get_current_profile()
+        self.refresh_source = None
+        self._allow_close = False
+        self._pointer_inside = False
+        self._updating_brightness = False
+
+    def do_activate(self):
+        if not self.window:
+            self.window = Gtk.ApplicationWindow(application=self)
+            self.window.set_title("rousway-perfiles")
+            self.window.set_default_size(340, 360)
+            self.window.set_resizable(False)
+            self.window.set_decorated(False)
+            self.window.add_css_class("rouperfiles-window")
+
+            provider = Gtk.CssProvider()
+            provider.load_from_data(CSS.encode("utf-8"))
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            content.add_css_class("rouperfiles-content")
+            self.window.set_child(content)
+
+            # ── ROUSWAY HEADER ──
+            header = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL,
+                spacing=6
+            )
+            header.add_css_class("rousway-header")
+            content.append(header)
+
+            logo = Gtk.Label(label="ROUSWAY")
+            logo.add_css_class("rousway-logo")
+            header.append(logo)
+
+            dot = Gtk.Label(label="●")
+            dot.add_css_class("rousway-dot")
+            header.append(dot)
+
+            spacer = Gtk.Box()
+            spacer.set_hexpand(True)
+            header.append(spacer)
+
+            status = Gtk.Label(label="POWER MANAGER")
+            status.add_css_class("rousway-status")
+            header.append(status)
+
+            # ── Tarjeta batería ──
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.add_css_class("rouperfiles-battery")
+            content.append(card)
+
+            row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            card.append(row1)
+
+            self.battery_icon = Gtk.Label(label="\U000F0079")
+            self.battery_icon.add_css_class("rouperfiles-battery-icon")
+            self.battery_icon.set_valign(Gtk.Align.CENTER)
+            row1.append(self.battery_icon)
+
+            self.battery_pct = Gtk.Label(label="0%")
+            self.battery_pct.add_css_class("rouperfiles-battery-pct")
+            self.battery_pct.set_valign(Gtk.Align.CENTER)
+            row1.append(self.battery_pct)
+
+            sp = Gtk.Box()
+            sp.set_hexpand(True)
+            row1.append(sp)
+
+            self.battery_status = Gtk.Label(label="")
+            self.battery_status.add_css_class("rouperfiles-battery-status")
+            self.battery_status.set_valign(Gtk.Align.CENTER)
+            row1.append(self.battery_status)
+
+            self.battery_bar = Gtk.LevelBar()
+            self.battery_bar.add_css_class("rouperfiles-bar")
+            self.battery_bar.set_value(0)
+            self.battery_bar.set_min_value(0)
+            self.battery_bar.set_max_value(1)
+            self.battery_bar.set_mode(Gtk.LevelBarMode.CONTINUOUS)
+            card.append(self.battery_bar)
+
+            self.battery_energy = Gtk.Label(label="")
+            self.battery_energy.add_css_class("rouperfiles-battery-energy")
+            self.battery_energy.set_xalign(0)
+            card.append(self.battery_energy)
+
+            # ── Tarjeta brillo ──
+            bright = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            bright.add_css_class("rouperfiles-brightness")
+            content.append(bright)
+
+            brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            bright.append(brow)
+
+            bicon = Gtk.Label(label="\U000F00E0")
+            bicon.add_css_class("rouperfiles-bright-icon")
+            bicon.set_valign(Gtk.Align.CENTER)
+            brow.append(bicon)
+
+            blabel = Gtk.Label(label="Brightness")
+            blabel.add_css_class("rouperfiles-bright-label")
+            blabel.set_xalign(0)
+            blabel.set_hexpand(True)
+            brow.append(blabel)
+
+            self.bright_pct = Gtk.Label(label="100%")
+            self.bright_pct.add_css_class("rouperfiles-bright-pct")
+            brow.append(self.bright_pct)
+
+            self.bright_scale = Gtk.Scale.new_with_range(
+                Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+            self.bright_scale.add_css_class("rouperfiles-scale")
+            self.bright_scale.set_draw_value(False)
+            self.bright_scale.set_value(get_brightness())
+            self.bright_scale.connect("value-changed", self.on_brightness_changed)
+            bright.append(self.bright_scale)
+
+            # ── Sección perfiles ──
+            section = Gtk.Label(label="POWER PROFILE")
+            section.add_css_class("rouperfiles-section")
+            section.set_xalign(0.5)
+            section.set_halign(Gtk.Align.FILL)
+            section.set_hexpand(True)
+            content.append(section)
+
+            self.listbox = Gtk.ListBox()
+            self.listbox.add_css_class("rouperfiles-list")
+            self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            self.listbox.connect("row-activated", self.on_row_activated)
+            content.append(self.listbox)
+
+            for code, name, icon in PROFILES:
+                row = Gtk.ListBoxRow()
+                row.add_css_class("rouperfiles-row")
+                if code == self.current_profile:
+                    row.add_css_class("active")
+                row.profile_code = code
+
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                icon_label = Gtk.Label(label=icon)
+                icon_label.add_css_class("rouperfiles-icon")
+                icon_label.set_valign(Gtk.Align.CENTER)
+                box.append(icon_label)
+
+                name_label = Gtk.Label(label=name)
+                name_label.add_css_class("rouperfiles-name")
+                name_label.set_xalign(0)
+                name_label.set_hexpand(True)
+                box.append(name_label)
+
+                check = Gtk.Label(label="\u25CF")
+                check.add_css_class("rouperfiles-check")
+                check.set_valign(Gtk.Align.CENTER)
+                check.set_visible(code == self.current_profile)
+                box.append(check)
+
+                row.set_child(box)
+                row.check_label = check
+                self.listbox.append(row)
+
+                if code == self.current_profile:
+                    self.listbox.select_row(row)
+
+            hint = Gtk.Label(label="ESC · ENTER · ↑ ↓")
+            hint.add_css_class("rouperfiles-hint")
+            hint.set_halign(Gtk.Align.CENTER)
+            hint.set_margin_top(2)
+            content.append(hint)
+
+            keys = Gtk.EventControllerKey.new()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", self.key_pressed)
+            self.window.add_controller(keys)
+
+            motion = Gtk.EventControllerMotion.new()
+            motion.connect("enter", self._on_pointer_enter)
+            motion.connect("leave", self._on_pointer_leave)
+            self.window.add_controller(motion)
+
+            GLib.timeout_add(800, self._enable_close_on_focus_loss)
+
+        self.refresh_battery()
+        self.window.set_visible(True)
+        self.window.present()
+        self.refresh_source = GLib.timeout_add(3000, self._refresh_tick)
+
+    def _on_pointer_enter(self, controller, x, y):
+        self._pointer_inside = True
+
+    def _on_pointer_leave(self, controller):
+        self._pointer_inside = False
+
+    def _enable_close_on_focus_loss(self):
+        self._allow_close = True
+        ctrl = Gtk.EventControllerFocus.new()
+        ctrl.connect("leave", self._on_focus_leave)
+        self.window.add_controller(ctrl)
+        return False
+
+    def _on_focus_leave(self, controller):
+        if self._allow_close and not self._pointer_inside:
+            self.quit_app()
+
+    def _refresh_tick(self):
+        if self.window and self.window.get_visible():
+            self.refresh_battery()
+            return True
+        return False
+
+    def refresh_battery(self):
+        cap, status, now, full = read_battery()
+        self.battery_icon.set_text(battery_glyph(cap, status))
+        self.battery_pct.set_text(f"{cap}%")
+
+        if status == "Charging":
+            self.battery_status.set_text("\U000F0084  CHARGING")
+        elif status == "Full":
+            self.battery_status.set_text("\U000F0079  FULL")
+        elif status == "Discharging":
+            self.battery_status.set_text("\U000F007E  DISCHARGING")
+        elif status == "Not charging":
+            self.battery_status.set_text("\U000F06A5  NOT CHARGING")
+        else:
+            self.battery_status.set_text(status.upper())
+
+        self.battery_bar.set_value(max(0.0, min(1.0, cap / 100.0)))
+
+        if full > 0:
+            self.battery_energy.set_text(f"\U000F02F2  {now:.1f} Wh / {full:.1f} Wh")
+        else:
+            self.battery_energy.set_text("\U000F02F2  —")
+
+    def on_brightness_changed(self, scale):
+        if self._updating_brightness:
+            return
+        val = int(scale.get_value())
+        self.bright_pct.set_text(f"{val}%")
+        set_brightness(val)
+
+    def on_row_activated(self, listbox, row):
+        code = getattr(row, "profile_code", None)
+        if code and code != self.current_profile:
+            if set_profile(code):
+                self.current_profile = code
+                for i, (c, _, _) in enumerate(PROFILES):
+                    r = self.listbox.get_row_at_index(i)
+                    if c == code:
+                        r.add_css_class("active")
+                        if hasattr(r, "check_label"):
+                            r.check_label.set_visible(True)
+                    else:
+                        r.remove_css_class("active")
+                        if hasattr(r, "check_label"):
+                            r.check_label.set_visible(False)
+                self.quit_app()
+
+    def key_pressed(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self.quit_app()
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            row = self.listbox.get_selected_row()
+            if row:
+                self.on_row_activated(self.listbox, row)
+            return True
+        if keyval == Gdk.KEY_Down:
+            cur = self.listbox.get_selected_row()
+            idx = cur.get_index() if cur else -1
+            nxt = self.listbox.get_row_at_index(idx + 1)
+            if nxt:
+                self.listbox.select_row(nxt)
+            return True
+        if keyval == Gdk.KEY_Up:
+            cur = self.listbox.get_selected_row()
+            idx = cur.get_index() if cur else 1
+            prv = self.listbox.get_row_at_index(idx - 1)
+            if prv:
+                self.listbox.select_row(prv)
+            return True
+        return False
+
+    def quit_app(self):
+        if self.refresh_source:
+            GLib.source_remove(self.refresh_source)
+            self.refresh_source = None
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("rousway-perfiles")
+    GLib.set_application_name("rousway-perfiles")
+    RouPerfiles().run(sys.argv)

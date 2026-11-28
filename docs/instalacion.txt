@@ -1,0 +1,92 @@
+PRIMERA INSTALACION de DEBIAN LINUX TRIXIE con SWAY
+
+#INSTALACION PRIMARIA
+#En una primera instalacion de Debian Linux Minimal Trixie, como no tenemos sudo, debemos instalarlo entrando a root:
+
+su -
+
+# una vez dentro como usuario root, debemos instalar sudo.
+
+apt install sudo
+
+# una vez instalado hay que darnos permisos.
+
+usermod -aG sudo $USER
+
+# reiniciamos el sistema para que tenga efecto.
+
+reboot
+
+# Ahora dentro en el sistema, ya tenemos permisos, debemos instalar lo siguiente:
+
+sudo apt install sway foot firefox-esr xwayland fastfetch brightnessctl thunar
+
+# Ahora instalamos el audio en debian.
+
+sudo apt install pipewire pipewire-pulse wireplumber pavucontrol
+
+# Ahora activamos los servicios de audio en debian.
+
+systemctl --user --now enable pipewire pipewire-pulse wireplumber
+
+# Ahora vamos a instalar la red, Network Manager, usaremos nmtui para conectarnos desde la terminal sin depender de network-manager-applet
+
+sudo apt install network-manager
+
+# en el instalador de debian el wifi que ponemos se queda guardado en el archivo interfaces, debemos comentar o borrar esas lineas para que network manager funcione, debe quedar algo asi:
+
+sudo nano /etc/network/interfaces
+
+# DEBE QUEDAR ALGO ASI:
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+# Y una vez eso, debemos activar el servicio de network manager, ojo, cuando editas el archivo anterior, te quedas sin wifi
+
+sudo systemctl enable --now NetworkManager
+
+# Reiniciamos, una vez dentro, ponemos nmtui en la terminal y nos conectamos al wifi.
+
+# Ahora vamos a instalar las dependencias y programas necesarios para la shell:
+
+sudo apt install curl git waybar nwg-look grim slurp python3-gi python3-gi-cairo gir1.2-gtk-4.0 cava playerctl
+
+# Una vez instalado todo eso, vamos a comenzar a instalar las fuentes:
+
+#### ICONOS NERD FONT
+mkdir -p ~/.local/share/fonts
+cd ~/.local/share/fonts
+curl -LO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz
+tar -xf NerdFontsSymbolsOnly.tar.xz
+rm NerdFontsSymbolsOnly.tar.xz
+fc-cache -fv
+fc-list | grep -i "Symbols Nerd Font"
+
+### TEMA OSCURO
+mkdir -p ~/.themes
+cd ~/.themes
+git clone https://github.com/vinceliuice/WhiteSur-gtk-theme.git
+cd ~/.themes/WhiteSur-gtk-theme
+./install.sh -d ~/.themes -l -c Dark
+
+### FUENTE DE LETRAS
+mkdir -p ~/.local/share/fonts
+cd ~/.local/share/fonts
+curl -fLo "FiraCode.tar.xz" https://github.com/ryanoasis/nerd-fonts/releases/latest/download/FiraCode.tar.xz
+tar -xf FiraCode.tar.xz
+rm FiraCode.tar.xz
+fc-cache -fv
+
+### TEMA ICONOS DEL SISTEMA
+cd ~/.local/share/icons
+git clone https://github.com/vinceliuice/Tela-icon-theme.git
+cd Tela-icon-theme
+./install.sh red
+

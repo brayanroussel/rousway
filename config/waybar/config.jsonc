@@ -1,0 +1,142 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 20,
+    "spacing": 8,
+    "margin-top": 6,
+    "margin-left": 8,
+    "margin-right": 8,
+    "margin-bottom": 0,
+    "exclusive": true,
+    "fixed-center": true,
+
+    "modules-left": [
+        "custom/debian",
+        "sway/workspaces",
+        "custom/headphones"
+    ],
+
+    "modules-center": [
+        "clock"
+    ],
+
+    "modules-right": [
+        "tray",
+        "custom/image",
+        "custom/keyboard",
+        "custom/display",
+        "pulseaudio",
+        "network",
+        "battery",
+        "custom/power"
+    ],
+
+    "custom/debian": {
+        "format": "",
+        "tooltip": false,
+        "on-click": "wofi --show drun"
+    },
+
+    "sway/workspaces": {
+        "disable-scroll": false,
+        "all-outputs": false,
+        "format": "{icon}",
+        "format-icons": {
+            "1": "󰎤",
+            "2": "󰎧",
+            "3": "󰎪",
+            "4": "󰎭",
+            "5": "󰎱",
+            "6": "󰎳",
+            "7": "󰎶",
+            "8": "󰎹",
+            "9": "󰎼",
+            "10": "󰽽",
+            "focused": "●",
+            "urgent": "󰂨",
+            "default": "○"
+        },
+        "persistent-workspaces": {
+            "1": [],
+            "2": [],
+            "3": [],
+            "4": [],
+            "5": []
+        }
+    },
+
+    "custom/headphones": {
+        "format": "󰋋",
+        "tooltip": "Audio",
+        "on-click": "pavucontrol"
+    },
+
+    "clock": {
+        "format": "{:%H:%M}",
+        "tooltip-format": "{:%A %d de %B de %Y}",
+        "interval": 1
+    },
+
+    "tray": {
+        "icon-size": 15,
+        "spacing": 6
+    },
+
+    "custom/image": {
+        "format": "󰋩",
+        "tooltip": "Imagen"
+    },
+
+    "custom/keyboard": {
+        "format": "󰌌",
+        "tooltip": "Teclado",
+        "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
+    },
+
+    "custom/display": {
+        "format": "󰍹",
+        "tooltip": "Pantallas",
+        "on-click": "wdisplays"
+    },
+
+    "pulseaudio": {
+        "format": "{icon}",
+        "format-bluetooth": "󰂯",
+        "format-muted": "󰝟",
+        "format-icons": {
+            "default": ["󰕿", "󰖀", "󰕾"]
+        },
+        "on-click": "pavucontrol",
+        "scroll-step": 5,
+        "tooltip": true
+    },
+
+    "network": {
+        "format-wifi": "󰤨",
+        "format-ethernet": "󰈀",
+        "format-disconnected": "󰤭",
+        "tooltip-format": "{ifname}: {ipaddr}",
+        "on-click": "nm-connection-editor"
+    },
+
+    "battery": {
+        "states": {
+            "warning": 30,
+            "critical": 15
+        },
+        "format": "{icon}",
+        "format-charging": "󰂄",
+        "format-plugged": "󰚥",
+        "format-icons": [
+            "󰂎", "󰁺", "󰁻", "󰁼", "󰁽",
+            "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"
+        ],
+        "tooltip-format": "{capacity}%"
+    },
+
+    "custom/power": {
+        "format": "󰐥",
+        "tooltip": "Apagar",
+        "on-click": "wlogout"
+    }
+}

@@ -1,0 +1,673 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import time
+
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib
+
+
+STATE_FILE = os.path.expanduser("~/.config/rousway-theme/display-state.json")
+CSS_FILE = os.path.expanduser("~/.config/rousway-theme/display-gui.css")
+
+
+def _is_laptop(name):
+    return name.startswith(("eDP", "LVDS"))
+
+
+def get_outputs():
+    try:
+        out = subprocess.check_output(
+            ["swaymsg", "-t", "get_outputs", "-r"],
+            stderr=subprocess.DEVNULL,
+        )
+        return json.loads(out)
+    except Exception:
+        return []
+
+
+def get_active_outputs():
+    active = [o for o in get_outputs() if o.get("active")]
+    active.sort(key=lambda o: (0 if _is_laptop(o.get("name", "")) else 1,
+                               o.get("name", "")))
+    return active
+
+
+def detect_mode():
+    laptop = external = None
+    for o in get_active_outputs():
+        if _is_laptop(o.get("name", "")):
+            laptop = o
+        else:
+            external = o
+    if laptop and external:
+        return "mirror" if laptop["rect"]["x"] == external["rect"]["x"] else "extend"
+    if external:
+        return "hdmi-only"
+    if laptop:
+        return "laptop-only"
+    return "extend"
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_state(state):
+    try:
+        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+        with open(STATE_FILE, "w") as f:
+            json.dump(state, f, indent=2)
+    except Exception:
+        pass
+
+
+def sway(*args):
+    try:
+        r = subprocess.run(
+            ["swaymsg"] + list(args),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def get_names(outputs=None):
+    if outputs is None:
+        outputs = get_outputs()
+    laptop = external = None
+    for o in outputs:
+        n = o.get("name", "")
+        if _is_laptop(n):
+            laptop = n
+        else:
+            external = n
+    state = load_state()
+    if not laptop:
+        laptop = state.get("laptop")
+    if not external:
+        external = state.get("external")
+    if laptop or external:
+        new = {"laptop": laptop, "external": external}
+        if new != state:
+            save_state(new)
+    return laptop, external
+
+
+def apply_mode(mode):
+    outputs = get_outputs()
+    laptop, external = get_names(outputs)
+
+    if mode == "extend":
+        if not laptop or not external:
+            print(f"rousway-display: extend: laptop={laptop} external={external}", file=sys.stderr)
+            return False
+        sway("output", laptop, "enable")
+        sway("output", external, "enable")
+        time.sleep(0.4)
+        sway("output", laptop, "position", "0", "0")
+        ext = next((o for o in outputs if o.get("name") == external), None)
+        w = ext["rect"]["width"] if ext else 1366
+        sway("output", external, "position", str(w), "0")
+        return True
+
+    if mode == "mirror":
+        if not laptop or not external:
+            print(f"rousway-display: mirror: laptop={laptop} external={external}", file=sys.stderr)
+            return False
+        sway("output", laptop, "enable")
+        sway("output", external, "enable")
+        time.sleep(0.4)
+        sway("output", laptop, "position", "0", "0")
+        sway("output", external, "position", "0", "0")
+        return True
+
+    if mode == "hdmi-only":
+        if not external:
+            print(f"rousway-display: hdmi-only: external={external}", file=sys.stderr)
+            return False
+        sway("output", external, "enable")
+        time.sleep(0.4)
+        sway("output", external, "position", "0", "0")
+        if laptop:
+            sway("output", laptop, "disable")
+        return True
+
+    if mode == "laptop-only":
+        if not laptop:
+            print(f"rousway-display: laptop-only: laptop={laptop}", file=sys.stderr)
+            return False
+        sway("output", laptop, "enable")
+        time.sleep(0.4)
+        sway("output", laptop, "position", "0", "0")
+        if external:
+            sway("output", external, "disable")
+        return True
+
+    return False
+
+
+DEFAULT_CSS = """
+window.background, .rdisp-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+}
+box.rdisp-content {
+    background-color: #0a0202;
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    padding: 12px;
+}
+.rousway-header {
+    background-color: transparent;
+    min-height: 32px;
+}
+.rousway-logo {
+    color: #ff5555;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 4px;
+}
+.rousway-status {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+.rousway-dot {
+    color: #ff5555;
+    font-size: 9px;
+}
+label.rdisp-title {
+    color: #ff5555;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    margin-bottom: 8px;
+}
+box.rdisp-info-card {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+box.rdisp-info-card.active {
+    border-color: #5a1e1e;
+}
+label.rdisp-icon {
+    color: #ff5555;
+    font-family: "Symbols Nerd Font";
+}
+box.rdisp-info-card label.rdisp-icon {
+    font-size: 22px;
+}
+row.rdisp-row label.rdisp-icon {
+    font-size: 16px;
+}
+label.rdisp-info-name {
+    color: #ffe8e8;
+    font-size: 12px;
+    font-weight: 700;
+}
+label.rdisp-info-detail {
+    color: #e8c0c0;
+    font-size: 9px;
+}
+label.rdisp-status-on {
+    color: #ff5555;
+    font-size: 14px;
+    font-family: "Symbols Nerd Font Mono", monospace;
+}
+label.rdisp-status-off {
+    color: #ff8844;
+    font-size: 14px;
+    font-family: "Symbols Nerd Font Mono", monospace;
+}
+label.rdisp-section {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin-top: 8px;
+    margin-bottom: 4px;
+}
+list.rdisp-list { background: transparent; border: none; }
+row.rdisp-row {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    margin: 2px 0;
+    padding: 0;
+}
+row.rdisp-row > box {
+    background-color: #180808;
+    border-radius: 8px;
+    min-height: 42px;
+    padding: 0 12px;
+}
+row.rdisp-row:hover { border-color: #5a1e1e; }
+row.rdisp-row:hover > box { background-color: #220c0c; }
+row.rdisp-row:selected { border-color: #ff5555; }
+row.rdisp-row:selected > box { background-color: #2e1414; }
+row.rdisp-row.active { border-color: #5a1e1e; }
+row.rdisp-row.active > box { background-color: #2e1414; }
+row.rdisp-row.active label.rdisp-icon,
+row.rdisp-row:selected label.rdisp-icon {
+    color: #ffe8e8;
+}
+label.rdisp-name {
+    color: #e8c0c0;
+    font-size: 11px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+row.rdisp-row.active label.rdisp-name,
+row.rdisp-row:selected label.rdisp-name {
+    color: #ffe8e8;
+    font-weight: 600;
+}
+label.rdisp-desc {
+    color: #5a1e1e;
+    font-size: 8px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+label.rdisp-preview {
+    color: #5a1e1e;
+    font-family: "Symbols Nerd Font Mono", "Monospace", monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+}
+row.rdisp-row.active label.rdisp-preview {
+    color: #ff5555;
+}
+label.rdisp-check {
+    color: #ff5555;
+    font-family: "Symbols Nerd Font Mono", monospace;
+    font-size: 12px;
+}
+label.rdisp-hint {
+    color: #5a1e1e;
+    font-size: 8px;
+    letter-spacing: 1px;
+    font-family: "Symbols Nerd Font", monospace;
+}
+"""
+
+
+COMPACT_CSS = r"""
+/* ROUSWAY DISPLAY — COMPACT DESIGN */
+
+box.rdisp-content {
+    padding: 12px;
+}
+
+.rousway-header {
+    min-height: 28px;
+}
+
+.rousway-logo {
+    font-family: "Sans";
+    font-size: 15px;
+    letter-spacing: 2px;
+    font-weight: 800;
+}
+
+.rousway-status {
+    font-family: "Sans";
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+
+label.rdisp-section {
+    font-family: "Sans";
+    font-size: 9px;
+    letter-spacing: 1.5px;
+    margin-top: 5px;
+    margin-bottom: 3px;
+}
+
+box.rdisp-info-card {
+    border-radius: 9px;
+    padding: 6px 8px;
+}
+
+label.rdisp-info-name {
+    font-family: "Sans";
+    font-size: 11px;
+    font-weight: 700;
+}
+
+label.rdisp-info-detail {
+    font-family: "Sans";
+    font-size: 9px;
+}
+
+row.rdisp-row {
+    border-radius: 9px;
+    margin: 1px 0;
+}
+
+row.rdisp-row > box {
+    border-radius: 10px;
+    min-height: 40px;
+    padding: 0 9px;
+}
+
+label.rdisp-name {
+    font-family: "Sans";
+    font-size: 11px;
+    font-weight: 600;
+}
+
+label.rdisp-desc {
+    font-family: "Sans";
+    font-size: 9px;
+}
+
+label.rdisp-preview {
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+label.rdisp-hint {
+    font-family: "Sans";
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+"""
+
+def load_css():
+    try:
+        if os.path.exists(CSS_FILE):
+            with open(CSS_FILE) as f:
+                return f.read() + "\n" + COMPACT_CSS
+    except Exception:
+        pass
+    return DEFAULT_CSS + "\n" + COMPACT_CSS
+
+MODES = [
+    {"id": "extend",      "icon": "\U000F0379", "name": "Extender",
+     "desc": "Laptop izquierda, HDMI derecha", "preview": "\u2588 \u2588"},
+    {"id": "mirror",      "icon": "\uf24d",      "name": "Duplicar",
+     "desc": "Mismo contenido en ambas",       "preview": "\u2588=\u2588"},
+    {"id": "hdmi-only",   "icon": "\uf26c",      "name": "Solo HDMI",
+     "desc": "Apaga la pantalla de la laptop", "preview": "\u2591 \u2588"},
+    {"id": "laptop-only", "icon": "\uf109",      "name": "Solo laptop",
+     "desc": "Apaga el monitor externo",       "preview": "\u2588 \u2591"},
+]
+
+
+class RousWayDisplay(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.Display",
+            flags=Gio.ApplicationFlags.NON_UNIQUE,
+        )
+        self.window = None
+        self.rows = {}
+        self.current_mode = detect_mode()
+        self._allow_close = False
+        self._pointer_inside = False
+
+    def do_activate(self):
+        if self.window is None:
+            self._build_window()
+        self.window.set_visible(True)
+        self.window.present()
+
+    def _build_window(self):
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("rousway-display")
+        self.window.set_default_size(360, 430)
+        self.window.set_resizable(False)
+        self.window.set_decorated(False)
+        self.window.add_css_class("rdisp-window")
+        self.window.connect("close-request", self._on_close_request)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(load_css().encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.add_css_class("rdisp-content")
+        self.window.set_child(content)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("rousway-header")
+        content.append(header)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("rousway-logo")
+        header.append(logo)
+
+        dot = Gtk.Label(label="\u25CF")
+        dot.add_css_class("rousway-dot")
+        header.append(dot)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        status = Gtk.Label(label="DISPLAY MANAGER")
+        status.add_css_class("rousway-status")
+        header.append(status)
+
+        self._build_info(content)
+
+        sep = Gtk.Label(label="MODO DE PANTALLA")
+        sep.add_css_class("rdisp-section")
+        sep.set_xalign(0.5)
+        content.append(sep)
+
+        self.listbox = Gtk.ListBox()
+        self.listbox.add_css_class("rdisp-list")
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.connect("row-activated", self._on_row_activated)
+        content.append(self.listbox)
+
+        for mode in MODES:
+            self._add_mode_row(mode)
+
+        hint = Gtk.Label(label="ESC CERRAR  \u00b7  ENTER APLICAR")
+        hint.add_css_class("rdisp-hint")
+        hint.set_halign(Gtk.Align.CENTER)
+        hint.set_margin_top(4)
+        content.append(hint)
+
+        key = Gtk.EventControllerKey.new()
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
+
+        motion = Gtk.EventControllerMotion.new()
+        motion.connect("enter", self._on_pointer_enter)
+        motion.connect("leave", self._on_pointer_leave)
+        self.window.add_controller(motion)
+
+        GLib.timeout_add(800, self._enable_close_on_focus_loss)
+
+    def _build_info(self, parent):
+        for o in get_outputs():
+            name = o.get("name", "?")
+            is_active = o.get("active", False)
+            rect = o.get("rect", {})
+            cur = o.get("current_mode") or {}
+            w = cur.get("width", rect.get("width", 0))
+            h = cur.get("height", rect.get("height", 0))
+            hz = cur.get("refresh", 0) / 1000.0
+
+            laptop = _is_laptop(name)
+            icon_txt = "\uf109" if laptop else "\uf26c"
+            label_txt = "Laptop" if laptop else "Externa"
+
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            card.add_css_class("rdisp-info-card")
+            if is_active:
+                card.add_css_class("active")
+            parent.append(card)
+
+            ic = Gtk.Label(label=icon_txt)
+            ic.add_css_class("rdisp-icon")
+            ic.set_valign(Gtk.Align.CENTER)
+            card.append(ic)
+
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            info.set_hexpand(True)
+            info.set_valign(Gtk.Align.CENTER)
+            card.append(info)
+
+            n = Gtk.Label(label=f"{label_txt}  \u00b7  {name}")
+            n.add_css_class("rdisp-info-name")
+            n.set_xalign(0)
+            info.append(n)
+
+            if is_active:
+                detail_text = (
+                    f"{w}\u00d7{h}  \u00b7  {hz:.0f} Hz  "
+                    f"\u00b7  ({rect.get('x', 0)}, {rect.get('y', 0)})"
+                )
+            else:
+                detail_text = f"{w}\u00d7{h}  \u00b7  apagada"
+            detail = Gtk.Label(label=detail_text)
+            detail.add_css_class("rdisp-info-detail")
+            detail.set_xalign(0)
+            info.append(detail)
+
+            dot = Gtk.Label(label="\u25CF")
+            dot.add_css_class("rdisp-status-on" if is_active else "rdisp-status-off")
+            dot.set_valign(Gtk.Align.CENTER)
+            card.append(dot)
+
+    def _add_mode_row(self, mode):
+        row = Gtk.ListBoxRow()
+        row.add_css_class("rdisp-row")
+        if mode["id"] == self.current_mode:
+            row.add_css_class("active")
+        row.mode_id = mode["id"]
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+
+        ic = Gtk.Label(label=mode["icon"])
+        ic.add_css_class("rdisp-icon")
+        ic.set_valign(Gtk.Align.CENTER)
+        ic.set_xalign(0.5)
+        box.append(ic)
+
+        txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        txt.set_hexpand(True)
+        txt.set_valign(Gtk.Align.CENTER)
+
+        n = Gtk.Label(label=mode["name"])
+        n.add_css_class("rdisp-name")
+        n.set_xalign(0)
+        txt.append(n)
+
+        d = Gtk.Label(label=mode["desc"])
+        d.add_css_class("rdisp-desc")
+        d.set_xalign(0)
+        txt.append(d)
+
+        box.append(txt)
+
+        preview = Gtk.Label(label=mode["preview"])
+        preview.add_css_class("rdisp-preview")
+        preview.set_valign(Gtk.Align.CENTER)
+        box.append(preview)
+
+        check = Gtk.Label(label="\u25CF")
+        check.add_css_class("rdisp-check")
+        check.set_valign(Gtk.Align.CENTER)
+        check.set_visible(mode["id"] == self.current_mode)
+        box.append(check)
+
+        row.set_child(box)
+        row.check_label = check
+        self.listbox.append(row)
+        self.rows[mode["id"]] = row
+
+        if mode["id"] == self.current_mode:
+            self.listbox.select_row(row)
+
+    def _on_pointer_enter(self, controller, x, y):
+        self._pointer_inside = True
+
+    def _on_pointer_leave(self, controller):
+        self._pointer_inside = False
+
+    def _enable_close_on_focus_loss(self):
+        self._allow_close = True
+        ctrl = Gtk.EventControllerFocus.new()
+        ctrl.connect("leave", self._on_focus_leave)
+        self.window.add_controller(ctrl)
+        return False
+
+    def _on_focus_leave(self, controller):
+        if self._allow_close and not self._pointer_inside:
+            self._quit()
+
+    def _on_row_activated(self, listbox, row):
+        mode_id = getattr(row, "mode_id", None)
+        if not mode_id:
+            return
+        if apply_mode(mode_id):
+            self.current_mode = mode_id
+            for k, r in self.rows.items():
+                r.remove_css_class("active")
+                if hasattr(r, "check_label"):
+                    r.check_label.set_visible(k == mode_id)
+            row.add_css_class("active")
+        self._quit()
+
+    def _on_key(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self._quit()
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            row = self.listbox.get_selected_row()
+            if row:
+                self._on_row_activated(self.listbox, row)
+            return True
+        if keyval == Gdk.KEY_Down:
+            cur = self.listbox.get_selected_row()
+            idx = cur.get_index() if cur else -1
+            nxt = self.listbox.get_row_at_index(idx + 1)
+            if nxt:
+                self.listbox.select_row(nxt)
+            return True
+        if keyval == Gdk.KEY_Up:
+            cur = self.listbox.get_selected_row()
+            idx = cur.get_index() if cur else 1
+            prv = self.listbox.get_row_at_index(idx - 1)
+            if prv:
+                self.listbox.select_row(prv)
+            return True
+        return False
+
+    def _on_close_request(self, window):
+        self._quit()
+        return True
+
+    def _quit(self):
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("rousway-display")
+    GLib.set_application_name("rousway-display")
+    RousWayDisplay().run(sys.argv)

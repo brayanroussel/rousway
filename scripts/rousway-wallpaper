@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, Gio, Gdk, GLib, GdkPixbuf
+
+
+CONFIG_DIR = os.path.expanduser("~/.config/rousway-wallpaper")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+DEFAULT_WALLPAPER_DIR = "/usr/share/backgrounds/sway"
+
+THUMB_CACHE_DIR = os.path.expanduser("~/.cache/rousway-wallpaper/thumbs")
+THUMB_W = 120
+THUMB_H = 74
+THUMB_JPEG_QUALITY = "82"
+
+VALID_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+
+CSS = """
+window.background,
+.rousway-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+}
+
+box.rousway-content {
+    background-color: #0a0202;
+}
+
+.rousway-header {
+    background-color: transparent;
+    min-height: 32px;
+}
+
+.rousway-logo {
+    color: #ff5555;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 3px;
+}
+
+.rousway-status {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+.rousway-dot {
+    color: #ff5555;
+    font-size: 9px;
+}
+
+.rousway-card {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 12px;
+    padding: 8px;
+}
+
+.rousway-path-label {
+    color: #ff5555;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.rousway-btn {
+    background-color: #3a0f0f;
+    color: #ff5555;
+    border: 1px solid #8b1e1e;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 6px 10px;
+}
+
+.rousway-btn:hover {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border-color: #ff5555;
+}
+
+.rousway-btn-primary {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border: 1px solid #ff5555;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 6px 10px;
+}
+
+.rousway-btn-primary:hover {
+    background-color: #8b1e1e;
+    border-color: #ff5555;
+}
+
+scrolledwindow.rousway-scroll,
+scrolledwindow.rousway-scroll viewport {
+    background-color: transparent;
+    border: none;
+}
+
+flowboxchild.rousway-thumb-container {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    padding: 7px;
+}
+
+flowboxchild.rousway-thumb-container:hover {
+    background-color: #220c0c;
+    border-color: #5a1e1e;
+}
+
+flowboxchild.rousway-thumb-container:selected {
+    background-color: #2e1414;
+    border-color: #ff5555;
+}
+
+.rousway-thumb-name {
+    color: #e8c0c0;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.rousway-dialog-title {
+    color: #ff5555;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.rousway-dialog-desc {
+    color: #e8c0c0;
+    font-size: 12px;
+}
+"""
+
+
+class RousWayWallpaper(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.WallpaperSelector",
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
+        )
+        self.window = None
+        self.current_dir = DEFAULT_WALLPAPER_DIR
+        self.last_wallpaper = ""
+
+        if not os.path.isdir(self.current_dir):
+            self.current_dir = os.path.expanduser("~")
+
+        self.wallpapers = []
+        self._pending_thumbs = []
+        self._thumb_worker_id = None
+        self._load_config()
+
+    def _load_config(self):
+        try:
+            if os.path.exists(CONFIG_FILE):
+                with open(CONFIG_FILE, "r") as f:
+                    data = json.load(f)
+                saved_dir = data.get("wallpaper_dir")
+                if saved_dir and os.path.isdir(saved_dir):
+                    self.current_dir = saved_dir
+                self.last_wallpaper = data.get("last_wallpaper", "")
+        except Exception:
+            pass
+
+    def _save_config(self):
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            with open(CONFIG_FILE, "w") as f:
+                json.dump({
+                    "wallpaper_dir": self.current_dir,
+                    "last_wallpaper": self.last_wallpaper,
+                }, f)
+        except Exception:
+            pass
+
+    def do_activate(self):
+        if self.window is None:
+            self._build_window()
+        self.window.set_visible(True)
+        self.window.present()
+        self._load_wallpapers()
+
+    def _build_window(self):
+        self.window = Gtk.Window(application=self)
+        self.window.set_title("RousWay Wallpaper Selector")
+        self.window.set_default_size(560, 430)
+        self.window.set_resizable(True)
+        self.window.set_decorated(True)
+        self.window.set_modal(True)
+        self.window.add_css_class("rousway-window")
+        self.window.connect("close-request", self._on_close_request)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        content.add_css_class("rousway-content")
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+        self.window.set_child(content)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("rousway-header")
+        content.append(header)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("rousway-logo")
+        header.append(logo)
+
+        dot = Gtk.Label(label="\u25CF")
+        dot.add_css_class("rousway-dot")
+        header.append(dot)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        status = Gtk.Label(label="WALLPAPER SELECTOR")
+        status.add_css_class("rousway-status")
+        header.append(status)
+
+        control_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        control_box.add_css_class("rousway-card")
+        content.append(control_box)
+
+        self.path_label = Gtk.Label(label=f"Carpeta: {self.current_dir}", xalign=0)
+        self.path_label.add_css_class("rousway-path-label")
+        self.path_label.set_hexpand(True)
+        control_box.append(self.path_label)
+
+        change_dir_btn = Gtk.Button(label="CAMBIAR CARPETA")
+        change_dir_btn.add_css_class("rousway-btn")
+        change_dir_btn.connect("clicked", self._on_change_directory)
+        control_box.append(change_dir_btn)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_vexpand(True)
+        scroll.set_hexpand(True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.add_css_class("rousway-scroll")
+        content.append(scroll)
+
+        self.flowbox = Gtk.FlowBox()
+        self.flowbox.set_valign(Gtk.Align.START)
+        self.flowbox.set_max_children_per_line(3)
+        self.flowbox.set_min_children_per_line(2)
+        self.flowbox.set_row_spacing(10)
+        self.flowbox.set_column_spacing(10)
+        self.flowbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.flowbox.connect("child-activated", self._on_wallpaper_activated)
+        scroll.set_child(self.flowbox)
+
+        footer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        content.append(footer_box)
+
+        help_label = Gtk.Label(label="ESC: CERRAR · ENTER: APLICAR WALLPAPER")
+        help_label.add_css_class("rousway-status")
+        footer_box.append(help_label)
+
+        spacer_footer = Gtk.Box()
+        spacer_footer.set_hexpand(True)
+        footer_box.append(spacer_footer)
+
+        apply_btn = Gtk.Button(label="ESTABLECER FONDO")
+        apply_btn.add_css_class("rousway-btn-primary")
+        apply_btn.connect("clicked", lambda b: self._apply_selected_wallpaper())
+        footer_box.append(apply_btn)
+
+        key = Gtk.EventControllerKey.new()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
+
+    def _cancel_thumb_worker(self):
+        if self._thumb_worker_id is not None:
+            try:
+                GLib.source_remove(self._thumb_worker_id)
+            except Exception:
+                pass
+            self._thumb_worker_id = None
+        self._pending_thumbs.clear()
+
+    def _load_wallpapers(self):
+        self._cancel_thumb_worker()
+
+        child = self.flowbox.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.flowbox.remove(child)
+            child = nxt
+
+        self.wallpapers = []
+        if os.path.isdir(self.current_dir):
+            try:
+                for fname in sorted(os.listdir(self.current_dir)):
+                    if fname.lower().endswith(VALID_EXTS):
+                        fpath = os.path.join(self.current_dir, fname)
+                        if os.path.isfile(fpath):
+                            self.wallpapers.append(fpath)
+            except Exception as e:
+                print(f"rousway-wallpaper: {e}", file=sys.stderr)
+
+        target_to_select = None
+
+        for fpath in self.wallpapers:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_halign(Gtk.Align.CENTER)
+
+            img = Gtk.Image()
+            img.set_size_request(THUMB_W, THUMB_H)
+            img.set_from_icon_name("image-loading-symbolic")
+            box.append(img)
+
+            lbl = Gtk.Label(label=os.path.basename(fpath))
+            lbl.add_css_class("rousway-thumb-name")
+            lbl.set_ellipsize(3)
+            lbl.set_max_width_chars(16)
+            box.append(lbl)
+
+            container = Gtk.FlowBoxChild()
+            container.add_css_class("rousway-thumb-container")
+            container.set_child(box)
+            container.fpath = fpath
+            container.img_widget = img
+
+            self.flowbox.append(container)
+            self._pending_thumbs.append(container)
+
+            if fpath == self.last_wallpaper:
+                target_to_select = container
+
+        self.flowbox.queue_draw()
+
+        if target_to_select:
+            self.flowbox.select_child(target_to_select)
+        else:
+            first = self.flowbox.get_child_at_index(0)
+            if first:
+                self.flowbox.select_child(first)
+
+        if self._pending_thumbs:
+            self._thumb_worker_id = GLib.idle_add(
+                self._process_thumb_queue,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
+
+    @staticmethod
+    def _thumb_cache_path(fpath):
+        try:
+            st = os.stat(fpath)
+            key = f"{fpath}\x00{st.st_mtime}\x00{st.st_size}".encode("utf-8", "surrogateescape")
+            h = hashlib.sha256(key).hexdigest()[:16]
+            return os.path.join(THUMB_CACHE_DIR, f"{h}.jpg")
+        except OSError:
+            return None
+
+    def _get_thumb(self, fpath):
+        cache_file = self._thumb_cache_path(fpath)
+        if cache_file and os.path.exists(cache_file) and os.path.getsize(cache_file) >= 100:
+            try:
+                return GdkPixbuf.Pixbuf.new_from_file(cache_file)
+            except Exception:
+                try:
+                    os.remove(cache_file)
+                except OSError:
+                    pass
+
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(fpath, THUMB_W, THUMB_H, True)
+
+        if cache_file:
+            try:
+                os.makedirs(THUMB_CACHE_DIR, exist_ok=True)
+                pixbuf.savev(cache_file, "jpeg", ["quality"], [THUMB_JPEG_QUALITY])
+            except Exception:
+                pass
+
+        return pixbuf
+
+    def _process_thumb_queue(self):
+        self._thumb_worker_id = None
+        if not self._pending_thumbs:
+            return False
+        container = self._pending_thumbs.pop(0)
+        try:
+            pixbuf = self._get_thumb(container.fpath)
+            if pixbuf is not None:
+                container.img_widget.set_from_pixbuf(pixbuf)
+        except Exception as e:
+            print(f"rousway-wallpaper: {e}", file=sys.stderr)
+            container.img_widget.set_from_icon_name("image-missing")
+        if self._pending_thumbs:
+            self._thumb_worker_id = GLib.idle_add(
+                self._process_thumb_queue,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
+        return False
+
+    def _on_change_directory(self, btn):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Seleccionar Carpeta de Wallpapers")
+        dialog.select_folder(self.window, None, self._on_folder_selected)
+
+    def _on_folder_selected(self, dialog, result):
+        try:
+            folder = dialog.select_folder_finish(result)
+            if folder:
+                path = folder.get_path()
+                if path and os.path.isdir(path):
+                    self.current_dir = path
+                    self.path_label.set_text(f"Carpeta: {self.current_dir}")
+                    self._save_config()
+                    self._load_wallpapers()
+        except Exception as e:
+            print(f"rousway-wallpaper: {e}", file=sys.stderr)
+
+    def _apply_selected_wallpaper(self):
+        selected = self.flowbox.get_selected_children()
+        if not selected:
+            return
+
+        fpath = getattr(selected[0], "fpath", None)
+        if not fpath or not os.path.exists(fpath):
+            return
+
+        try:
+            r = subprocess.run(
+                ["pkill", "-x", "swaybg"],
+                stderr=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+            )
+            if r.returncode == 0:
+                time.sleep(0.2)
+
+            subprocess.Popen(
+                ["swaybg", "-i", fpath, "-m", "fill"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+            self.last_wallpaper = fpath
+            self._save_config()
+
+            self._show_notification(
+                "\u00a1Wallpaper Actualizado!",
+                f"Se estableci\u00f3 correctamente:\n{os.path.basename(fpath)}",
+            )
+        except Exception as e:
+            print(f"rousway-wallpaper: {e}", file=sys.stderr)
+
+    def _on_wallpaper_activated(self, flowbox, child):
+        self._apply_selected_wallpaper()
+
+    def _show_notification(self, title_text, desc_text):
+        dialog = Gtk.Window(transient_for=self.window, modal=True)
+        dialog.set_default_size(360, 180)
+        dialog.set_resizable(False)
+        dialog.set_decorated(True)
+        dialog.set_title("RousWay - \u00c9xito")
+        dialog.add_css_class("rousway-window")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        dialog.set_child(box)
+
+        title = Gtk.Label(label=title_text, xalign=0)
+        title.add_css_class("rousway-dialog-title")
+        box.append(title)
+
+        desc = Gtk.Label(label=desc_text, xalign=0)
+        desc.set_wrap(True)
+        desc.set_max_width_chars(35)
+        desc.add_css_class("rousway-dialog-desc")
+        box.append(desc)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_box.set_halign(Gtk.Align.END)
+        box.append(btn_box)
+
+        ok_btn = Gtk.Button(label="ACEPTAR")
+        ok_btn.add_css_class("rousway-btn-primary")
+        ok_btn.connect("clicked", lambda b: dialog.destroy())
+        btn_box.append(ok_btn)
+
+        dialog.present()
+
+    def _on_key(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self._quit()
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_ISO_Enter, Gdk.KEY_KP_Enter):
+            self._apply_selected_wallpaper()
+            return True
+        return False
+
+    def _on_close_request(self, window):
+        self._quit()
+        return True
+
+    def _quit(self):
+        self._cancel_thumb_worker()
+        self._save_config()
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    RousWayWallpaper().run(sys.argv)

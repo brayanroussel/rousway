@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import os
+import sys
+import signal
+import shutil
+import subprocess
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib
+
+# ==========================================
+# ICONOS NERD FONT (PUA reales)
+# ==========================================
+ICON_LOGOUT   = "\U000F0343"   # nf-md-logout
+ICON_REBOOT   = "\U000F0709"   # nf-md-restart
+ICON_POWER    = "\U000F0425"   # nf-md-power
+ICON_LOCK     = "\U000F033E"   # nf-md-lock
+ICON_SUSPEND  = "\U000F0405"   # nf-md-power_sleep
+ICON_SHIELD   = "\U000F0493"   # nf-md-shield
+ICON_CANCEL   = "\U000F0156"   # nf-md-close
+
+# ==========================================
+# CSS Dark Gold
+# ==========================================
+CSS = """
+window.background,
+.rousway-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+    border: 1px solid #3a0f0f;
+    border-radius: 4px;
+}
+
+box.rousway-content {
+    background-color: #0a0202;
+}
+
+.rousway-header {
+    background-color: transparent;
+    min-height: 32px;
+}
+
+.rousway-logo {
+    color: #ff5555;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 4px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.rousway-status {
+    color: #5a1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.rousway-dot {
+    color: #ff5555;
+    font-size: 9px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.rousway-card {
+    background-color: #180808;
+    border: 1px solid #3a0f0f;
+    border-radius: 12px;
+    padding: 16px;
+}
+
+.rousway-card-title {
+    color: #b84040;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+/* Botones con Nerd Font forzada */
+button.rousway-btn,
+button.rousway-btn-danger,
+button.rousway-btn-gold {
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 14px 20px;
+    border-radius: 10px;
+}
+
+.rousway-btn {
+    background-color: #3a0f0f;
+    color: #ff5555;
+    border: 1px solid #8b1e1e;
+}
+
+.rousway-btn:hover {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border-color: #ff5555;
+}
+
+.rousway-btn:active {
+    background-color: #8b1e1e;
+    color: #0a0202;
+}
+
+.rousway-btn-danger {
+    background-color: #3a0f0f;
+    color: #ff5555;
+    border: 1px solid #8b1e1e;
+}
+
+.rousway-btn-danger:hover {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border-color: #ff5555;
+}
+
+.rousway-btn-danger:active {
+    background-color: #ff5555;
+    color: #0a0202;
+}
+
+/* Botón danger real (poweroff) más destacado */
+.rousway-btn-danger.poweroff {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border: 1px solid #ff5555;
+}
+
+.rousway-btn-danger.poweroff:hover {
+    background-color: #8b1e1e;
+    border-color: #ff5555;
+    color: #ffffff;
+}
+
+.rousway-btn-gold {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border: 1px solid #ff5555;
+}
+
+.rousway-btn-gold:hover {
+    background-color: #8b1e1e;
+    color: #ffffff;
+    border-color: #ff5555;
+}
+
+.rousway-footer {
+    color: #5a1e1e;
+    font-size: 9px;
+    letter-spacing: 1px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.rousway-dialog-title {
+    color: #ff5555;
+    font-size: 14px;
+    font-weight: 800;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.rousway-dialog-desc {
+    color: #e8c0c0;
+    font-size: 12px;
+}
+
+.rousway-dialog-error {
+    color: #ff5555;
+    font-size: 11px;
+}
+"""
+
+
+class RousWayPowerMenu(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.PowerMenu",
+            flags=Gio.ApplicationFlags.NON_UNIQUE
+        )
+        self.window = None
+
+    # ==========================================
+    # Helpers de sistema
+    # ==========================================
+    @staticmethod
+    def has_command(cmd):
+        return shutil.which(cmd) is not None
+
+    @staticmethod
+    def is_sway():
+        return os.environ.get("SWAYSOCK") is not None
+
+    # ==========================================
+    # UI
+    # ==========================================
+    def do_activate(self):
+        # Si ya existe ventana, solo presentarla
+        if self.window:
+            self.window.present()
+            return
+
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("RousWay Power Menu")
+        self.window.set_default_size(380, 560)
+        self.window.set_resizable(False)
+        self.window.set_decorated(True)
+        self.window.add_css_class("rousway-window")
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
+        )
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        content.add_css_class("rousway-content")
+        content.set_margin_top(26)
+        content.set_margin_bottom(22)
+        content.set_margin_start(26)
+        content.set_margin_end(26)
+        self.window.set_child(content)
+
+        # ===== Header =====
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("rousway-header")
+        content.append(header)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("rousway-logo")
+        header.append(logo)
+
+        dot = Gtk.Label(label="\u25CF")
+        dot.add_css_class("rousway-dot")
+        header.append(dot)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        status = Gtk.Label(label="CONTROL DE ENERGÍA")
+        status.add_css_class("rousway-status")
+        header.append(status)
+
+        # ===== Card =====
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.add_css_class("rousway-card")
+        content.append(card)
+
+        lbl_opts = Gtk.Label(label="SELECCIONA UNA ACCIÓN", xalign=0)
+        lbl_opts.add_css_class("rousway-card-title")
+        card.append(lbl_opts)
+
+        # Botón Bloquear (nuevo)
+        btn_lock = Gtk.Button(label=f"{ICON_LOCK}    Bloquear Pantalla")
+        btn_lock.add_css_class("rousway-btn")
+        btn_lock.connect("clicked", self.on_lock)
+        card.append(btn_lock)
+
+        # Botón Suspender (nuevo)
+        btn_suspend = Gtk.Button(label=f"{ICON_SUSPEND}    Suspender")
+        btn_suspend.add_css_class("rousway-btn")
+        btn_suspend.connect("clicked", self.on_suspend)
+        card.append(btn_suspend)
+
+        # Cerrar sesión
+        btn_logout = Gtk.Button(label=f"{ICON_LOGOUT}    Cerrar Sesión")
+        btn_logout.add_css_class("rousway-btn")
+        btn_logout.connect("clicked", self.on_logout)
+        card.append(btn_logout)
+
+        # Reiniciar
+        btn_reboot = Gtk.Button(label=f"{ICON_REBOOT}    Reiniciar Sistema")
+        btn_reboot.add_css_class("rousway-btn")
+        btn_reboot.connect("clicked", self.on_reboot)
+        card.append(btn_reboot)
+
+        # Apagar (danger real)
+        btn_poweroff = Gtk.Button(label=f"{ICON_POWER}    Apagar Equipo")
+        btn_poweroff.add_css_class("rousway-btn-danger")
+        btn_poweroff.add_css_class("poweroff")
+        btn_poweroff.connect("clicked", self.on_poweroff)
+        card.append(btn_poweroff)
+
+        # ===== Footer botones =====
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        content.append(btn_box)
+
+        spacer_btns = Gtk.Box()
+        spacer_btns.set_hexpand(True)
+        btn_box.append(spacer_btns)
+
+        self.btn_cancel = Gtk.Button(label=f"{ICON_CANCEL}  CANCELAR")
+        self.btn_cancel.add_css_class("rousway-btn")
+        self.btn_cancel.connect("clicked", lambda w: self.quit_app())
+        btn_box.append(self.btn_cancel)
+
+        # ===== Footer info =====
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        content.append(footer)
+
+        help_label = Gtk.Label(label="SYSTEMD & SWAY SESSION MANAGER")
+        help_label.add_css_class("rousway-footer")
+        footer.append(help_label)
+
+        # ===== Teclado =====
+        keys = Gtk.EventControllerKey.new()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.key_pressed)
+        self.window.add_controller(keys)
+
+        # SIGINT/SIGTERM → salir limpio
+        signal.signal(signal.SIGINT, lambda *a: self.quit_app())
+        signal.signal(signal.SIGTERM, lambda *a: self.quit_app())
+
+        self.window.set_visible(True)
+        self.window.present()
+
+    # ==========================================
+    # Confirmación
+    # ==========================================
+    def confirm(self, title, desc, on_confirm, danger=False):
+        dialog = Gtk.Window(transient_for=self.window, modal=True)
+        dialog.set_default_size(380, 200)
+        dialog.set_resizable(False)
+        dialog.set_decorated(True)
+        dialog.set_title("RousWay - Confirmación")
+        dialog.add_css_class("rousway-window")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        dialog.set_child(box)
+
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("rousway-dialog-title")
+        box.append(t)
+
+        d = Gtk.Label(label=desc, xalign=0)
+        d.set_wrap(True)
+        d.set_max_width_chars(42)
+        d.add_css_class("rousway-dialog-desc")
+        box.append(d)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_box.set_halign(Gtk.Align.END)
+        box.append(btn_box)
+
+        cancel_btn = Gtk.Button(label="CANCELAR")
+        cancel_btn.add_css_class("rousway-btn")
+        cancel_btn.connect("clicked", lambda b: dialog.destroy())
+        btn_box.append(cancel_btn)
+
+        confirm_btn = Gtk.Button(label="CONFIRMAR")
+        if danger:
+            confirm_btn.add_css_class("rousway-btn-danger")
+            confirm_btn.add_css_class("poweroff")
+        else:
+            confirm_btn.add_css_class("rousway-btn-gold")
+
+        def do_confirm(b):
+            dialog.destroy()
+            on_confirm()
+
+        confirm_btn.connect("clicked", do_confirm)
+        btn_box.append(confirm_btn)
+
+        dialog.present()
+        return dialog
+
+    # ==========================================
+    # Errores
+    # ==========================================
+    def show_error(self, title, message):
+        dialog = Gtk.Window(transient_for=self.window, modal=True)
+        dialog.set_default_size(380, 200)
+        dialog.set_resizable(False)
+        dialog.set_decorated(True)
+        dialog.set_title("RousWay - Error")
+        dialog.add_css_class("rousway-window")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        dialog.set_child(box)
+
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("rousway-dialog-title")
+        box.append(t)
+
+        d = Gtk.Label(label=message, xalign=0)
+        d.set_wrap(True)
+        d.set_max_width_chars(42)
+        d.add_css_class("rousway-dialog-error")
+        box.append(d)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_box.set_halign(Gtk.Align.END)
+        box.append(btn_box)
+
+        ok_btn = Gtk.Button(label="ACEPTAR")
+        ok_btn.add_css_class("rousway-btn-gold")
+        ok_btn.connect("clicked", lambda b: dialog.destroy())
+        btn_box.append(ok_btn)
+
+        dialog.present()
+
+    # ==========================================
+    # Acciones
+    # ==========================================
+    def _run_system_cmd(self, cmd, action_name):
+        """Ejecuta comando de sistema con timeout y manejo de error.
+        Devuelve True si OK, False si falló."""
+        if not self.has_command(cmd[0]):
+            self.show_error(
+                f"{ICON_SHIELD} Comando no disponible",
+                f"No se encontró '{cmd[0]}' en el sistema.\n\n"
+                f"Instálalo con:\n  sudo apt install {cmd[0]}"
+            )
+            return False
+
+        try:
+            r = subprocess.run(
+                cmd,
+                timeout=10,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True
+            )
+            if r.returncode != 0:
+                err = (r.stderr or "").strip() or f"Código de salida: {r.returncode}"
+                self.show_error(
+                    f"{ICON_SHIELD} Error al {action_name}",
+                    err
+                )
+                return False
+            return True
+        except subprocess.TimeoutExpired:
+            self.show_error(
+                f"{ICON_SHIELD} Timeout",
+                f"El comando '{action_name}' tardó demasiado."
+            )
+            return False
+        except Exception as e:
+            self.show_error(
+                f"{ICON_SHIELD} Error inesperado",
+                f"{action_name}: {e}"
+            )
+            return False
+
+    # ==========================================
+    # Handlers
+    # ==========================================
+    def on_lock(self, widget):
+        # Intenta varios lockers en orden
+        lockers = [
+            ["swaylock", "-f", "-c", "0a0802"],
+            ["swaylock", "-f"],
+            ["gtklock"],
+            ["hyprlock"],
+        ]
+        for locker in lockers:
+            if self.has_command(locker[0]):
+                self.quit_app()
+                try:
+                    subprocess.Popen(
+                        locker,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL
+                    )
+                except Exception as e:
+                    self.show_error("Error al bloquear", str(e))
+                return
+
+        self.show_error(
+            f"{ICON_SHIELD} Sin locker",
+            "No se encontró swaylock, gtklock ni hyprlock.\n\n"
+            "Instálalo con:\n  sudo apt install swaylock"
+        )
+
+    def on_suspend(self, widget):
+        def do():
+            self.quit_app()
+            self._run_system_cmd(["systemctl", "suspend"], "suspender")
+        self.confirm(
+            f"{ICON_SUSPEND} SUSPENDER",
+            "El equipo entrará en modo suspensión.\n\n¿Continuar?",
+            do
+        )
+
+    def on_logout(self, widget):
+        def do():
+            self.quit_app()
+            if self.is_sway():
+                self._run_system_cmd(["swaymsg", "exit"], "cerrar sesión")
+            else:
+                self._run_system_cmd(
+                    ["loginctl", "terminate-user", os.environ.get("USER", "")],
+                    "cerrar sesión"
+                )
+        self.confirm(
+            f"{ICON_LOGOUT} CERRAR SESIÓN",
+            "Se cerrará tu sesión de Sway.\n\nAsegúrate de guardar tu trabajo.\n\n¿Continuar?",
+            do
+        )
+
+    def on_reboot(self, widget):
+        def do():
+            self.quit_app()
+            self._run_system_cmd(["systemctl", "reboot"], "reiniciar")
+        self.confirm(
+            f"{ICON_REBOOT} REINICIAR",
+            "El sistema se reiniciará en unos segundos.\n\nAsegúrate de guardar tu trabajo.\n\n¿Continuar?",
+            do
+        )
+
+    def on_poweroff(self, widget):
+        def do():
+            self.quit_app()
+            self._run_system_cmd(["systemctl", "poweroff"], "apagar")
+        self.confirm(
+            f"{ICON_POWER} APAGAR",
+            "El sistema se apagará inmediatamente.\n\n"
+            "Asegúrate de guardar tu trabajo.\n\n¿Continuar?",
+            do,
+            danger=True
+        )
+
+    # ==========================================
+    # Teclado
+    # ==========================================
+    def key_pressed(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self.quit_app()
+            return True
+        return False
+
+    # ==========================================
+    # Cierre limpio
+    # ==========================================
+    def quit_app(self):
+        if self.window:
+            self.window.set_visible(False)
+        try:
+            self.quit()
+        except Exception:
+            pass
+        import os as _os
+        _os._exit(0)
+
+
+if __name__ == "__main__":
+    app = RousWayPowerMenu()
+    app.run(sys.argv)

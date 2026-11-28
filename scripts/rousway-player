@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import urllib.request
+
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib, cairo
+
+
+CAVA_CONFIG = os.path.expanduser("~/.config/rousway-theme/cava_colors.json")
+
+ICON_PREV  = "\U000F04AE"
+ICON_PLAY  = "\U000F040A"
+ICON_PAUSE = "\U000F03E4"
+ICON_NEXT  = "\U000F04AD"
+
+FALLBACK_ICON = "audio-x-generic-symbolic"
+
+DEFAULT_CAVA = {
+    "level_0": "#3a0f0f",
+    "level_1": "#8b1e1e",
+    "level_2": "#ff5555",
+    "level_3": "#ff5555",
+    "bg":      "#180808",
+}
+
+CSS = """
+window.background, .player-window {
+    background-color: rgba(10, 2, 2, 0.88);
+    color: #e8c0c0;
+    border: 1px solid #3a0f0f;
+    border-radius: 4px;
+}
+
+.app-grid {
+    padding: 10px;
+}
+
+.player-header {
+    background-color: transparent;
+    padding-bottom: 6px;
+}
+
+.player-logo {
+    color: #ff5555;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.player-dot {
+    color: #ff5555;
+    font-size: 10px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.player-status {
+    color: #5a1e1e;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+
+.art-frame {
+    background-color: rgba(24, 8, 8, 0.75);
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+}
+
+.art-frame > image {
+    border-radius: 10px;
+}
+
+.song-title {
+    color: #ffe8e8;
+    font-size: 15px;
+    font-weight: 800;
+    padding-top: 8px;
+    padding-bottom: 2px;
+}
+
+.song-channel {
+    color: #ff5555;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.song-empty {
+    color: #5a1e1e;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+button.player-btn,
+button.player-btn-primary {
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+    padding: 0;
+}
+
+.player-btn {
+    background-color: #3a0f0f;
+    color: #ff5555;
+    border: 1px solid #8b1e1e;
+    border-radius: 8px;
+    font-size: 18px;
+    min-width: 38px;
+    min-height: 38px;
+}
+
+.player-btn:hover {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border-color: #ff5555;
+}
+
+.player-btn:active {
+    background-color: #8b1e1e;
+}
+
+.player-btn-primary {
+    background-color: #5a1e1e;
+    color: #ffe8e8;
+    border: 1px solid #ff5555;
+    border-radius: 8px;
+    font-size: 22px;
+    min-width: 52px;
+    min-height: 52px;
+}
+
+.player-btn-primary:hover {
+    background-color: #8b1e1e;
+    border-color: #ff5555;
+    color: #ffffff;
+}
+
+.player-btn-primary:active {
+    background-color: #ff5555;
+    color: #0a0202;
+}
+
+.cava-container {
+    background-color: rgba(24, 8, 8, 0.75);
+    border: 1px solid #3a0f0f;
+    border-radius: 10px;
+    margin-top: 8px;
+    min-height: 42px;
+}
+
+.player-hint {
+    color: #5a1e1e;
+    font-size: 9px;
+    letter-spacing: 1px;
+    padding-top: 4px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+"""
+
+
+def hex_to_rgb01(h):
+    h = h.lstrip("#")
+    return (int(h[0:2], 16) / 255.0,
+            int(h[2:4], 16) / 255.0,
+            int(h[4:6], 16) / 255.0)
+
+
+class CavaDrawingArea(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__()
+        self.set_draw_func(self._on_draw)
+        self.bars = [0.0] * 48
+        self.lock = threading.Lock()
+        self.has_cava = True
+        self._colors_mtime = self._mtime()
+        self.colors = self._load_colors()
+
+    def _mtime(self):
+        try:
+            return os.path.getmtime(CAVA_CONFIG)
+        except OSError:
+            return 0
+
+    def _load_colors(self):
+        data = dict(DEFAULT_CAVA)
+        try:
+            with open(CAVA_CONFIG) as f:
+                raw = json.load(f)
+            for k in data:
+                if k in raw:
+                    data[k] = raw[k]
+        except Exception:
+            pass
+        return {k: hex_to_rgb01(v) for k, v in data.items()}
+
+    def update_bars(self, new_bars):
+        with self.lock:
+            self.bars = new_bars
+        GLib.idle_add(self.queue_draw)
+
+    def set_cava_status(self, ok):
+        if self.has_cava != ok:
+            self.has_cava = ok
+            GLib.idle_add(self.queue_draw)
+
+    def _on_draw(self, area, cr, width, height):
+        m = self._mtime()
+        if m != self._colors_mtime:
+            self._colors_mtime = m
+            self.colors = self._load_colors()
+
+        cr.set_source_rgb(*self.colors["bg"])
+        cr.paint()
+
+        if not self.has_cava:
+            cr.set_source_rgb(0.353, 0.18, 0.42)
+            cr.select_font_face("monospace",
+                                cairo.FONT_SLANT_NORMAL,
+                                cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(9)
+            text = "cava no disponible"
+            ext = cr.text_extents(text)
+            cr.move_to((width - ext.width) / 2, (height + ext.height) / 2 - 2)
+            cr.show_text(text)
+            return
+
+        with self.lock:
+            current_bars = self.bars
+
+        if not current_bars:
+            return
+
+        num_bars = len(current_bars)
+        padding = 6
+        available_width = width - (padding * 2)
+        spacing = 2
+        bar_width = max(1.5, (available_width - (num_bars - 1) * spacing) / num_bars)
+
+        c0 = self.colors["level_0"]
+        c1 = self.colors["level_1"]
+        c2 = self.colors["level_2"]
+        c3 = self.colors["level_3"]
+
+        for i, val in enumerate(current_bars):
+            x = padding + i * (bar_width + spacing)
+            bar_h = max(2, (height - 8) * val)
+            y = height - bar_h - 4
+
+            if val > 0.85:
+                cr.set_source_rgb(*c3)
+            elif val > 0.6:
+                cr.set_source_rgb(*c2)
+            elif val > 0.3:
+                cr.set_source_rgb(*c1)
+            else:
+                cr.set_source_rgb(*c0)
+
+            radius = min(2.0, bar_width / 2.0, bar_h / 2.0)
+            if radius < 0.5:
+                cr.rectangle(x, y, bar_width, bar_h)
+            else:
+                cr.new_sub_path()
+                cr.arc(x + radius, y + radius, radius, math.pi, 1.5 * math.pi)
+                cr.arc(x + bar_width - radius, y + radius, radius, 1.5 * math.pi, 2 * math.pi)
+                cr.arc(x + bar_width - radius, y + bar_h - radius, radius, 0, 0.5 * math.pi)
+                cr.arc(x + radius, y + bar_h - radius, radius, 0.5 * math.pi, math.pi)
+                cr.close_path()
+            cr.fill()
+
+            if val > 0.6:
+                cr.set_source_rgba(1, 1, 1, 0.35)
+                cr.rectangle(x, y, bar_width, min(3, bar_h * 0.15))
+                cr.fill()
+
+
+class RousWayPlayer(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.player",
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
+        )
+        self.window = None
+        self.cava_process = None
+        self.current_art_url = ""
+        self._stop_event = threading.Event()
+        self._art_fetch_lock = threading.Lock()
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.set_visible(True)
+            self.window.present()
+            return
+        self._build_window()
+        try:
+            surface = self.window.get_surface()
+            if surface is not None:
+                surface.set_opaque_region(None)
+        except Exception:
+            pass
+        self.window.set_visible(True)
+        self.window.present()
+        self._start_cava()
+        self._start_mpris_poller()
+
+    def _build_window(self):
+        self.window = Gtk.Window(application=self)
+        self.window.set_title("RousWay")
+        self.window.set_default_size(380, 520)
+        self.window.set_resizable(True)
+        self.window.add_css_class("player-window")
+        self.window.set_decorated(False)
+        self.window.connect("close-request", self._on_close_request)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        grid = Gtk.Grid()
+        grid.add_css_class("app-grid")
+        self.window.set_child(grid)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("player-header")
+        header.set_hexpand(True)
+        grid.attach(header, 0, 0, 1, 1)
+
+        logo = Gtk.Label(label="ROUSWAY")
+        logo.add_css_class("player-logo")
+        logo.set_halign(Gtk.Align.START)
+        header.append(logo)
+
+        dot = Gtk.Label(label="\u25CF")
+        dot.add_css_class("player-dot")
+        header.append(dot)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        self.lbl_status = Gtk.Label(label="MPRIS")
+        self.lbl_status.add_css_class("player-status")
+        self.lbl_status.set_halign(Gtk.Align.END)
+        header.append(self.lbl_status)
+
+        drag = Gtk.GestureClick()
+        drag.set_button(1)
+        drag.connect("pressed", self._on_header_pressed)
+        header.add_controller(drag)
+
+        aspect = Gtk.AspectFrame(ratio=1.0, obey_child=False)
+        aspect.add_css_class("art-frame")
+        aspect.set_hexpand(True)
+        aspect.set_vexpand(True)
+        grid.attach(aspect, 0, 1, 1, 1)
+
+        self.image_widget = Gtk.Image()
+        self._set_placeholder_image()
+        aspect.set_child(self.image_widget)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        info.set_margin_top(6)
+        info.set_margin_bottom(2)
+        grid.attach(info, 0, 2, 1, 1)
+
+        self.lbl_title = Gtk.Label(label="Esperando reproductor...", xalign=0)
+        self.lbl_title.add_css_class("song-title")
+        self.lbl_title.set_ellipsize(3)
+        self.lbl_title.set_max_width_chars(30)
+        info.append(self.lbl_title)
+
+        self.lbl_channel = Gtk.Label(label="Abre Spotify, Firefox o MPV", xalign=0)
+        self.lbl_channel.add_css_class("song-channel")
+        self.lbl_channel.set_ellipsize(3)
+        self.lbl_channel.set_max_width_chars(30)
+        info.append(self.lbl_channel)
+
+        cava_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        cava_frame.add_css_class("cava-container")
+        cava_frame.set_size_request(-1, 48)
+        cava_frame.set_hexpand(True)
+        cava_frame.set_vexpand(False)
+        grid.attach(cava_frame, 0, 3, 1, 1)
+
+        self.cava_area = CavaDrawingArea()
+        self.cava_area.set_hexpand(True)
+        self.cava_area.set_vexpand(True)
+        cava_frame.append(self.cava_area)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        controls.set_halign(Gtk.Align.CENTER)
+        controls.set_margin_top(10)
+        controls.set_margin_bottom(4)
+        grid.attach(controls, 0, 4, 1, 1)
+
+        self.btn_prev = Gtk.Button(label=ICON_PREV)
+        self.btn_prev.add_css_class("player-btn")
+        self.btn_prev.set_tooltip_text("Anterior")
+        self.btn_prev.connect("clicked", lambda w: self._playerctl("previous"))
+        controls.append(self.btn_prev)
+
+        self.btn_play = Gtk.Button(label=ICON_PLAY)
+        self.btn_play.add_css_class("player-btn-primary")
+        self.btn_play.set_tooltip_text("Reproducir / Pausar")
+        self.btn_play.connect("clicked", lambda w: self._playerctl("play-pause"))
+        controls.append(self.btn_play)
+
+        self.btn_next = Gtk.Button(label=ICON_NEXT)
+        self.btn_next.add_css_class("player-btn")
+        self.btn_next.set_tooltip_text("Siguiente")
+        self.btn_next.connect("clicked", lambda w: self._playerctl("next"))
+        controls.append(self.btn_next)
+
+        hint = Gtk.Label(label="ESC: CERRAR · SPACE: PLAY/PAUSE · ← → : CAMBIAR")
+        hint.add_css_class("player-hint")
+        hint.set_halign(Gtk.Align.CENTER)
+        grid.attach(hint, 0, 5, 1, 1)
+
+        key = Gtk.EventControllerKey.new()
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
+
+    def _on_header_pressed(self, gesture, n_press, x, y):
+        if n_press != 1:
+            return
+        try:
+            device = gesture.get_current_event_device()
+            sequence = gesture.get_current_event_sequence()
+            if not device or not sequence:
+                return
+            native = self.window.get_native()
+            if native:
+                native.begin_move(device, sequence.get_slot(), x, y,
+                                  gesture.get_current_event_time())
+        except Exception:
+            pass
+
+    def _on_key(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self._quit()
+            return True
+        if keyval == Gdk.KEY_space:
+            self._playerctl("play-pause")
+            return True
+        if keyval == Gdk.KEY_Right:
+            self._playerctl("next")
+            return True
+        if keyval == Gdk.KEY_Left:
+            self._playerctl("previous")
+            return True
+        return False
+
+    def _playerctl(self, action):
+        try:
+            subprocess.run(
+                ["playerctl", action],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except Exception:
+            pass
+
+    def _start_mpris_poller(self):
+        sep = "\x1f"
+        fmt = sep.join(["{{status}}", "{{title}}", "{{artist}}", "{{mpris:artUrl}}"])
+
+        def poll():
+            while not self._stop_event.is_set():
+                try:
+                    res = subprocess.run(
+                        ["playerctl", "metadata", "--format", fmt],
+                        capture_output=True, text=True, timeout=2,
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        parts = res.stdout.strip().split(sep)
+                        if len(parts) >= 4:
+                            GLib.idle_add(
+                                self._update_ui,
+                                parts[1] or "Pista",
+                                parts[2] or "Desconocido",
+                                parts[0],
+                                parts[3],
+                            )
+                        else:
+                            GLib.idle_add(self._set_empty_state)
+                    else:
+                        GLib.idle_add(self._set_empty_state)
+                except Exception:
+                    GLib.idle_add(self._set_empty_state)
+                self._stop_event.wait(1.0)
+
+        threading.Thread(target=poll, daemon=True, name="mpris-poll").start()
+
+    def _set_empty_state(self):
+        self.lbl_title.set_text("Sin reproducción")
+        self.lbl_title.remove_css_class("song-title")
+        self.lbl_title.add_css_class("song-empty")
+        self.lbl_channel.set_text("Abre Spotify, Firefox o MPV")
+        self.lbl_status.set_text("IDLE")
+        if self.current_art_url:
+            self.current_art_url = ""
+            self._set_placeholder_image()
+        self.btn_play.set_label(ICON_PLAY)
+
+    def _update_ui(self, title, artist, state, art_url):
+        self.lbl_title.set_text(title)
+        self.lbl_title.set_tooltip_text(title)
+        self.lbl_title.remove_css_class("song-empty")
+        self.lbl_title.add_css_class("song-title")
+
+        self.lbl_channel.set_text(artist)
+        self.lbl_channel.set_tooltip_text(artist)
+
+        if state == "Playing":
+            self.btn_play.set_label(ICON_PAUSE)
+            self.lbl_status.set_text("PLAYING")
+        elif state == "Paused":
+            self.btn_play.set_label(ICON_PLAY)
+            self.lbl_status.set_text("PAUSED")
+        else:
+            self.btn_play.set_label(ICON_PLAY)
+            self.lbl_status.set_text("STOPPED")
+
+        new_base = art_url.split("?")[0] if art_url else ""
+        old_base = self.current_art_url.split("?")[0] if self.current_art_url else ""
+
+        if new_base == old_base:
+            return
+
+        self.current_art_url = art_url
+        if not art_url:
+            self._set_placeholder_image()
+            return
+        if art_url.startswith("file://"):
+            self._load_local_art(art_url[7:])
+        elif art_url.startswith("http"):
+            self._load_remote_art(art_url)
+        else:
+            self._set_placeholder_image()
+
+    def _set_placeholder_image(self):
+        self.image_widget.set_from_icon_name(FALLBACK_ICON)
+        self.image_widget.set_pixel_size(120)
+
+    def _load_local_art(self, path):
+        if not os.path.exists(path):
+            self._set_placeholder_image()
+            return
+
+        def apply():
+            try:
+                self.image_widget.set_from_file(path)
+                self.image_widget.set_pixel_size(-1)
+            except Exception as e:
+                print(f"rousway-player: {e}", file=sys.stderr)
+                self._set_placeholder_image()
+
+        GLib.idle_add(apply)
+
+    def _load_remote_art(self, url):
+        def fetch():
+            try:
+                h = hashlib.md5(url.encode()).hexdigest()[:12]
+                cache = f"/tmp/rousway_cover_{h}.jpg"
+                if not (os.path.exists(cache) and os.path.getsize(cache) >= 100):
+                    tmp = cache + ".tmp"
+                    with self._art_fetch_lock:
+                        try:
+                            urllib.request.urlretrieve(url, tmp)
+                            os.replace(tmp, cache)
+                        except Exception:
+                            try:
+                                os.remove(tmp)
+                            except OSError:
+                                pass
+                            raise
+
+                def apply():
+                    try:
+                        self.image_widget.set_from_file(cache)
+                        self.image_widget.set_pixel_size(-1)
+                    except Exception as e:
+                        print(f"rousway-player: {e}", file=sys.stderr)
+                        self._set_placeholder_image()
+
+                GLib.idle_add(apply)
+            except Exception as e:
+                print(f"rousway-player: {e}", file=sys.stderr)
+                GLib.idle_add(self._set_placeholder_image)
+
+        threading.Thread(target=fetch, daemon=True, name="art-fetch").start()
+
+    def _start_cava(self):
+        conf = "/tmp/rousway_cava.conf"
+        try:
+            with open(conf, "w") as f:
+                f.write(
+                    "[general]\n"
+                    "bars = 48\n"
+                    "framerate = 60\n"
+                    "[input]\n"
+                    "method = pipewire\n"
+                    "source = auto\n"
+                    "[output]\n"
+                    "method = raw\n"
+                    "raw_target = /dev/stdout\n"
+                    "data_format = ascii\n"
+                    "ascii_max_range = 100\n"
+                )
+        except Exception:
+            self.cava_area.set_cava_status(False)
+            return
+
+        def run():
+            try:
+                self.cava_process = subprocess.Popen(
+                    ["cava", "-p", conf],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                self.cava_area.set_cava_status(True)
+                for line in self.cava_process.stdout:
+                    if self._stop_event.is_set():
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        vals = [
+                            min(1.0, max(0.0, float(v) / 100.0))
+                            for v in line.split(";") if v
+                        ]
+                        if vals:
+                            self.cava_area.update_bars(vals)
+                    except Exception:
+                        pass
+                self.cava_area.set_cava_status(False)
+            except FileNotFoundError:
+                self.cava_area.set_cava_status(False)
+            except Exception:
+                self.cava_area.set_cava_status(False)
+
+        threading.Thread(target=run, daemon=True, name="cava").start()
+
+    def _on_close_request(self, window):
+        self._quit()
+        return True
+
+    def _quit(self):
+        self._stop_event.set()
+
+        if self.cava_process:
+            try:
+                self.cava_process.terminate()
+                try:
+                    self.cava_process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.cava_process.kill()
+                    try:
+                        self.cava_process.wait(timeout=1)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            try:
+                if self.cava_process.stdout:
+                    self.cava_process.stdout.close()
+            except Exception:
+                pass
+            self.cava_process = None
+
+        if self.window:
+            self.window.set_visible(False)
+
+        try:
+            self.quit()
+        except Exception:
+            pass
+
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    RousWayPlayer().run(sys.argv)

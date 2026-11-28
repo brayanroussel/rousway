@@ -1,0 +1,183 @@
+/* ROUSWAY — FLOATING CENTERED BAR */
+
+* {
+    font-family: "Symbols Nerd Font Mono";
+    font-size: 12px;
+    min-height: 0;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+window#waybar {
+    background: rgba(24, 8, 8, 0.94);
+    color: #e8c0c0;
+    border: 1px solid #3a0f0f;
+    border-radius: 12px;
+}
+
+.modules-left {
+    padding: 0 14px;
+    margin: 0;
+}
+
+.modules-center {
+    padding: 0 14px;
+    margin: 0;
+}
+
+.modules-right {
+    padding: 0 14px;
+    margin: 0;
+}
+
+/* Módulos: sin cápsulas individuales */
+#custom-debian,
+#workspaces,
+#custom-player,
+#custom-clock,
+#tray,
+#custom-display,
+#custom-keyboard,
+#custom-wallpaper,
+#custom-theme,
+#custom-updater,
+#memory,
+#pulseaudio,
+#network,
+#battery,
+#custom-power {
+    background: transparent;
+    color: #ff5555;
+    margin: 0 4px;
+    padding: 0;
+}
+
+#custom-debian {
+    font-size: 14px;
+    margin-right: 8px;
+    color: #ff5555;
+}
+
+#custom-debian:hover,
+#custom-player:hover,
+#custom-display:hover,
+#custom-keyboard:hover,
+#custom-wallpaper:hover,
+#custom-theme:hover,
+#custom-updater:hover,
+#memory:hover,
+#pulseaudio:hover,
+#network:hover,
+#custom-power:hover {
+    color: #ffe8e8;
+}
+
+#workspaces button {
+    min-width: 0;
+    min-height: 0;
+    padding: 0 3px;
+    margin: 0 1px;
+    background: transparent;
+    color: #a87878;
+    border-radius: 6px;
+    font-size: 12px;
+    transition: all 0.15s ease;
+}
+
+#workspaces button.focused {
+    color: #ffe8e8;
+    background: rgba(255, 85, 85, 0.18);
+}
+
+#workspaces button:hover {
+    color: #ffe8e8;
+    background: transparent;
+}
+
+#workspaces button.urgent {
+    color: #ff8844;
+}
+
+/* Reloj original: Iosevka, rosa y negrita */
+#custom-clock {
+    font-family: "Iosevka", "Symbols Nerd Font Mono";
+    font-size: 12px;
+    font-weight: bold;
+    color: #ff5555;
+    padding: 1px 9px;
+}
+
+#custom-clock:hover {
+    color: #ffe8e8;
+}
+
+#tray {
+    margin: 0 6px;
+}
+
+#tray > .passive,
+#tray > .active {
+    color: #ff5555;
+    margin: 0 2px;
+}
+
+#tray > .needs-attention {
+    color: #ff8844;
+}
+
+#memory.warning {
+    color: #ff8844;
+}
+
+#memory.critical {
+    color: #ff8844;
+}
+
+#pulseaudio.muted,
+#network.disconnected {
+    color: #5a1e1e;
+}
+
+#battery.charging,
+#battery.plugged {
+    color: #ffe8e8;
+}
+
+#battery.warning:not(.charging) {
+    color: #ff8844;
+}
+
+#battery.critical:not(.charging) {
+    color: #ff8844;
+    animation: blink 1s linear infinite;
+}
+
+@keyframes blink {
+    to {
+        color: #b84040;
+    }
+}
+
+#custom-power {
+    margin-right: 4px;
+}
+
+#custom-power:hover {
+    color: #ff8844;
+}
+
+tooltip {
+    background: rgba(24, 8, 8, 0.98);
+    color: #ffe8e8;
+    border: 1px solid #8b1e1e;
+    border-radius: 8px;
+    padding: 4px;
+}
+
+tooltip label {
+    padding: 4px 6px;
+    color: #ffe8e8;
+}
+
+#custom-display { font-size: 14px; }

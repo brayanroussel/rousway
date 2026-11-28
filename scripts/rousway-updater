@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Lanzador: abre foot ejecutando el script de actualización segura
+# Cierre: ESC dentro de la ventana, o Ctrl+C, o cerrar la ventana.
+
+run_foot() {
+    exec foot \
+        --app-id=rousway-updater \
+        --title="RousWay · Secure Updater" \
+        --window-size-chars=82x24 \
+        --font="monospace:size=9" \
+        -e /usr/local/bin/rousway-update.sh
+}
+
+if command -v foot >/dev/null 2>&1; then
+    run_foot
+elif command -v footclient >/dev/null 2>&1; then
+    exec footclient \
+        --app-id=rousway-updater \
+        --title="RousWay · Secure Updater" \
+        --window-size-chars=82x24 \
+        -e /usr/local/bin/rousway-update.sh
+else
+    notify-send "RousWay Updater" "foot no está instalado" 2>/dev/null || true
+    exec xdg-terminal-exec /usr/local/bin/rousway-update.sh
+fi

@@ -1,0 +1,686 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import os
+import sys
+import signal
+import time
+import psutil
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, Gdk, GLib
+
+CSS = """
+window.background,
+.rousway-window {
+    background-color: #0a0202;
+    color: #e8c0c0;
+    border: 1px solid #3a0f0f;
+    border-radius: 4px;
+}
+box.rousway-content { background-color: #0a0202; }
+.rousway-header { background-color: transparent; min-height: 32px; }
+.rousway-logo {
+    color: #ff5555; font-size: 16px; font-weight: 800; letter-spacing: 4px;
+    font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace;
+}
+.rousway-status {
+    color: #5a1e1e; font-size: 9px; font-weight: 700; letter-spacing: 2px;
+}
+.rousway-dot { color: #ff5555; font-size: 9px; }
+.rousway-card {
+    background-color: #180808; border: 1px solid #3a0f0f;
+    border-radius: 12px; padding: 12px;
+}
+.rousway-stat-title { color: #b84040; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.rousway-stat-value { color: #ff5555; font-size: 14px; font-weight: 800; }
+progressbar trough { background-color: #1e0a0a; border-radius: 6px; min-height: 6px; border: none; }
+progressbar progress { background-color: #ff5555; border-radius: 6px; min-height: 6px; }
+searchentry.rousway-search {
+    min-height: 40px; background-color: #1e0a0a; color: #ff5555;
+    border: 1px solid #5a1e1e; border-radius: 12px; padding: 0 14px; font-size: 13px;
+}
+searchentry.rousway-search:focus {
+    background-color: #251010; color: #ffe8e8; border-color: #ff5555; box-shadow: none;
+}
+searchentry.rousway-search text { background-color: transparent; color: #ff5555; }
+searchentry.rousway-search placeholder { color: #5a1e1e; }
+scrolledwindow.rousway-scroll,
+scrolledwindow.rousway-scroll viewport,
+list.rousway-list { background-color: transparent; border: none; }
+row.rousway-row {
+    background-color: transparent; color: #e8c0c0;
+    border: 1px solid transparent; border-radius: 10px; margin: 3px 0; padding: 0px;
+}
+row.rousway-row > box {
+    background-color: #180808; color: #e8c0c0;
+    border-radius: 10px; min-height: 44px; padding: 0 14px;
+}
+row.rousway-row:hover { background-color: transparent; border-color: #5a1e1e; }
+row.rousway-row:hover > box { background-color: #220c0c; }
+row.rousway-row:selected { background-color: transparent; border-color: #ff5555; }
+row.rousway-row:selected > box { background-color: #2e1414; }
+.rousway-pid { color: #5a1e1e; font-size: 11px; font-weight: 700; }
+.rousway-name { color: #e8c0c0; font-size: 13px; font-weight: 600; }
+.rousway-metric { color: #ff5555; font-size: 12px; }
+.rousway-footer { color: #5a1e1e; font-size: 9px; letter-spacing: 1px; }
+.rousway-btn {
+    background-color: #3a0f0f; color: #ff5555; border: 1px solid #8b1e1e;
+    border-radius: 10px; font-size: 11px; font-weight: 700; padding: 8px 16px;
+}
+.rousway-btn:hover { background-color: #5a1e1e; color: #ffe8e8; border-color: #ff5555; }
+.rousway-dialog-title { color: #ff5555; font-size: 15px; font-weight: 800; }
+.rousway-dialog-desc { color: #e8c0c0; font-size: 12px; }
+.rousway-btn-danger {
+    background-color: #5a1e1e; color: #ffe8e8; border: 1px solid #ff5555;
+    border-radius: 10px; font-size: 11px; font-weight: 700; padding: 8px 16px;
+}
+.rousway-btn-danger:hover { background-color: #8b1e1e; border-color: #ff5555; color: #ffffff; }
+"""
+
+PROTECTED_KEYWORDS = [
+    "systemd", "init", "kernel", "kworker", "ksoftirqd", "rcu_", "migration",
+    "kthread", "watchdog", "kcompactd", "kswapd",
+    "dbus-daemon", "dbus-broker", "polkitd", "systemd-journal",
+    "systemd-logind", "systemd-udevd", "systemd-resolved",
+    "systemd-networkd", "systemd-timesyncd", "systemd-userdbd",
+    "pipewire", "wireplumber", "pulseaudio", "pipewire-media-session",
+    "wayland", "Xorg", "Xwayland", "gdm", "gdm3", "sddm",
+    "lightdm", "greetd", "sway", "swaybg", "waybar", "mako",
+    "swayidle", "swaylock", "foot", "gtk-launch",
+    "NetworkManager", "wpa_supplicant", "iwd", "dhclient", "dhcpcd",
+    "login", "sudo", "su", "polkit", "seatd", "elogind", "loginctl",
+    "bash", "zsh", "sh", "fish", "dash",
+    "ssh", "sshd", "gnome-keyring", "kwalletd", "gpg-agent",
+    "xdg-desktop-portal", "xdg-document-portal", "xdg-permission-store",
+    "xdg-desktop-portal-wlr", "xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome",
+    "snapd", "flatpak", "flatpak-session",
+    "avahi-daemon", "cups", "cupsd", "rtkit-daemon",
+    "upowerd", "thermald", "irqbalance",
+    "rousway",
+]
+
+
+class RousWayMonitor(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.rousway.Monitor",
+            flags=Gio.ApplicationFlags.HANDLES_OPEN
+        )
+        self.window = None
+        self.processes_cache = {}
+        self.updating = False
+        self._killing = False
+        self._timer_id = None
+        self._sorted_by = "mem"
+        self._sorted_desc = True
+
+    def do_activate(self):
+        if not self.window:
+            self.window = Gtk.Window(application=self)
+            self.window.set_title("RousWay Monitor")
+            self.window.set_default_size(820, 640)
+            self.window.set_resizable(True)
+            self.window.set_decorated(False)
+            self.window.add_css_class("rousway-window")
+
+            provider = Gtk.CssProvider()
+            provider.load_from_data(CSS.encode("utf-8"))
+            display = Gdk.Display.get_default()
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
+            )
+
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            content.add_css_class("rousway-content")
+            content.set_margin_top(20)
+            content.set_margin_bottom(18)
+            content.set_margin_start(22)
+            content.set_margin_end(22)
+            self.window.set_child(content)
+
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            header.add_css_class("rousway-header")
+            content.append(header)
+
+            logo = Gtk.Label(label="ROUSWAY")
+            logo.add_css_class("rousway-logo")
+            header.append(logo)
+
+            dot = Gtk.Label(label="\u25CF")
+            dot.add_css_class("rousway-dot")
+            header.append(dot)
+
+            spacer = Gtk.Box()
+            spacer.set_hexpand(True)
+            header.append(spacer)
+
+            status = Gtk.Label(label="SYSTEM MONITOR")
+            status.add_css_class("rousway-status")
+            header.append(status)
+
+            stats_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            content.append(stats_box)
+
+            cpu_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            cpu_card.add_css_class("rousway-card")
+            cpu_card.set_hexpand(True)
+            stats_box.append(cpu_card)
+            cpu_title = Gtk.Label(label="USO DE CPU", xalign=0)
+            cpu_title.add_css_class("rousway-stat-title")
+            cpu_card.append(cpu_title)
+            self.cpu_val_label = Gtk.Label(label="0.0%", xalign=0)
+            self.cpu_val_label.add_css_class("rousway-stat-value")
+            cpu_card.append(self.cpu_val_label)
+            self.cpu_bar = Gtk.ProgressBar()
+            cpu_card.append(self.cpu_bar)
+
+            ram_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            ram_card.add_css_class("rousway-card")
+            ram_card.set_hexpand(True)
+            stats_box.append(ram_card)
+            ram_title = Gtk.Label(label="MEMORIA RAM", xalign=0)
+            ram_title.add_css_class("rousway-stat-title")
+            ram_card.append(ram_title)
+            self.ram_val_label = Gtk.Label(label="0.0%", xalign=0)
+            self.ram_val_label.add_css_class("rousway-stat-value")
+            ram_card.append(self.ram_val_label)
+            self.ram_bar = Gtk.ProgressBar()
+            ram_card.append(self.ram_bar)
+
+            temp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            temp_card.add_css_class("rousway-card")
+            temp_card.set_hexpand(True)
+            stats_box.append(temp_card)
+            temp_title = Gtk.Label(label="TEMPERATURA", xalign=0)
+            temp_title.add_css_class("rousway-stat-title")
+            temp_card.append(temp_title)
+            self.temp_val_label = Gtk.Label(label="-- °C", xalign=0)
+            self.temp_val_label.add_css_class("rousway-stat-value")
+            temp_card.append(self.temp_val_label)
+            self.temp_bar = Gtk.ProgressBar()
+            temp_card.append(self.temp_bar)
+
+            action_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            content.append(action_box)
+
+            self.search = Gtk.SearchEntry()
+            self.search.add_css_class("rousway-search")
+            self.search.set_placeholder_text("Buscar proceso o PID...")
+            self.search.set_hexpand(True)
+            self.search.connect("search-changed", self.on_search_changed)
+            action_box.append(self.search)
+
+            kill_btn = Gtk.Button(label="MATAR PROCESO")
+            kill_btn.add_css_class("rousway-btn")
+            kill_btn.connect("clicked", self.kill_selected_process)
+            action_box.append(kill_btn)
+
+            scroll = Gtk.ScrolledWindow()
+            self.scroll = scroll
+            scroll.set_vexpand(True)
+            scroll.set_hexpand(True)
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.add_css_class("rousway-scroll")
+            content.append(scroll)
+
+            self.list = Gtk.ListBox()
+            self.list.add_css_class("rousway-list")
+            self.list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            scroll.set_child(self.list)
+
+            footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            content.append(footer)
+            help_label = Gtk.Label(
+                label="\u2191 \u2193 NAVEGAR  ·  DELETE MATAR  ·  S ORDENAR  ·  ESC CERRAR"
+            )
+            help_label.add_css_class("rousway-footer")
+            footer.append(help_label)
+
+            keys = Gtk.EventControllerKey.new()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", self.key_pressed)
+            self.window.add_controller(keys)
+
+            signal.signal(signal.SIGINT, lambda *a: self.quit_app())
+            signal.signal(signal.SIGTERM, lambda *a: self.quit_app())
+
+        self.window.set_visible(True)
+        self.window.present()
+        self.search.grab_focus()
+
+        psutil.cpu_percent(interval=None)
+        self.update_metrics()
+        self._schedule_timer()
+
+    def _schedule_timer(self):
+        if self._timer_id is None:
+            self._timer_id = GLib.timeout_add(1500, self.update_metrics)
+
+    def _cancel_timer(self):
+        if self._timer_id is not None:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = None
+
+    def get_system_temperature(self):
+        try:
+            temps = psutil.sensors_temperatures()
+            if not temps:
+                return 0.0
+            priority = ["coretemp", "k10temp", "cpu_thermal", "acpitz"]
+            for pref in priority:
+                if pref in temps:
+                    for entry in temps[pref]:
+                        if entry.current and entry.current > 0:
+                            return entry.current
+            for name, entries in temps.items():
+                for entry in entries:
+                    if entry.current and entry.current > 0:
+                        return entry.current
+        except Exception:
+            pass
+        return 0.0
+
+    def update_metrics(self):
+        if not self.window or not self.window.get_visible():
+            self._timer_id = None
+            return False
+        if self.updating:
+            return True
+        self.updating = True
+        try:
+            cpu_pct = psutil.cpu_percent(interval=None)
+            self.cpu_val_label.set_text(f"{cpu_pct:.1f}%")
+            self.cpu_bar.set_fraction(min(cpu_pct / 100.0, 1.0))
+
+            mem = psutil.virtual_memory()
+            self.ram_val_label.set_text(f"{mem.percent:.1f}% ({mem.used // (1024**2)} MB)")
+            self.ram_bar.set_fraction(min(mem.percent / 100.0, 1.0))
+
+            current_temp = self.get_system_temperature()
+            if current_temp > 0:
+                self.temp_val_label.set_text(f"{current_temp:.1f}°C")
+                self.temp_bar.set_fraction(min(current_temp / 100.0, 1.0))
+            else:
+                self.temp_val_label.set_text("N/D")
+                self.temp_bar.set_fraction(0.0)
+
+            procs = []
+            for p in psutil.process_iter(
+                ["pid", "name", "cpu_percent", "memory_percent", "username", "status"]
+            ):
+                try:
+                    pinfo = p.info
+                    if not pinfo["name"]:
+                        continue
+                    if pinfo.get("status") == psutil.STATUS_ZOMBIE:
+                        continue
+                    procs.append({
+                        "pid": pinfo["pid"],
+                        "name": pinfo["name"],
+                        "cpu": pinfo["cpu_percent"] or 0.0,
+                        "mem": pinfo["memory_percent"] or 0.0,
+                        "user": pinfo.get("username") or "",
+                    })
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    continue
+                except Exception:
+                    continue
+
+            if self._sorted_by == "mem":
+                procs.sort(key=lambda x: x["mem"], reverse=self._sorted_desc)
+            elif self._sorted_by == "cpu":
+                procs.sort(key=lambda x: x["cpu"], reverse=self._sorted_desc)
+            elif self._sorted_by == "name":
+                procs.sort(key=lambda x: x["name"].lower(), reverse=self._sorted_desc)
+
+            self.processes_cache = procs
+            self.refresh_list()
+        except Exception as e:
+            print(f"Error actualizando métricas: {e}", file=sys.stderr)
+        finally:
+            self.updating = False
+        return True
+
+    def refresh_list(self):
+        query = self.search.get_text().strip().lower()
+        if query:
+            filtered = [
+                p for p in self.processes_cache
+                if query in p["name"].lower() or query in str(p["pid"])
+            ]
+        else:
+            filtered = self.processes_cache
+
+        vadjustment = self.scroll.get_vadjustment()
+        scroll_pos = vadjustment.get_value()
+
+        selected_row = self.list.get_selected_row()
+        selected_pid = getattr(selected_row, "pid", None)
+
+        existing_rows = {}
+        idx = 0
+        while True:
+            row = self.list.get_row_at_index(idx)
+            if row is None:
+                break
+            if hasattr(row, "pid"):
+                existing_rows[row.pid] = row
+            idx += 1
+
+        wanted_pids = {p["pid"] for p in filtered}
+
+        to_remove = [row for pid, row in existing_rows.items() if pid not in wanted_pids]
+        for row in to_remove:
+            try:
+                self.list.remove(row)
+            except Exception:
+                pass
+
+        target_row_to_select = None
+        for position, p in enumerate(filtered):
+            pid = p["pid"]
+            if pid in existing_rows and pid in wanted_pids:
+                row = existing_rows[pid]
+                try:
+                    box = row.get_child()
+                    if box:
+                        children = []
+                        child = box.get_first_child()
+                        while child:
+                            children.append(child)
+                            child = child.get_next_sibling()
+                        if len(children) >= 3:
+                            children[2].set_label(
+                                f"CPU: {p['cpu']:.1f}%  |  RAM: {p['mem']:.1f}%"
+                            )
+                except Exception:
+                    pass
+            else:
+                row = Gtk.ListBoxRow()
+                row.add_css_class("rousway-row")
+                row.pid = pid
+                row.pname = p["name"]
+                row.puser = p.get("user", "")
+
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+
+                pid_lbl = Gtk.Label(label=str(pid), xalign=0)
+                pid_lbl.set_size_request(65, -1)
+                pid_lbl.add_css_class("rousway-pid")
+                box.append(pid_lbl)
+
+                name_lbl = Gtk.Label(label=p["name"], xalign=0)
+                name_lbl.set_hexpand(True)
+                name_lbl.add_css_class("rousway-name")
+                box.append(name_lbl)
+
+                metric_lbl = Gtk.Label(
+                    label=f"CPU: {p['cpu']:.1f}%  |  RAM: {p['mem']:.1f}%",
+                    xalign=1
+                )
+                metric_lbl.add_css_class("rousway-metric")
+                box.append(metric_lbl)
+
+                row.set_child(box)
+                try:
+                    self.list.insert(row, position)
+                except Exception:
+                    self.list.append(row)
+
+            if selected_pid and pid == selected_pid:
+                target_row_to_select = row
+
+        if target_row_to_select:
+            self.list.select_row(target_row_to_select)
+        elif not selected_pid and self.list.get_row_at_index(0):
+            self.list.select_row(self.list.get_row_at_index(0))
+
+        try:
+            vadjustment.set_value(scroll_pos)
+        except Exception:
+            pass
+
+    def on_search_changed(self, entry):
+        self.refresh_list()
+
+    def _is_protected(self, pid, pname, puser):
+        if pid <= 100:
+            return True, "PID del sistema (<= 100)"
+        try:
+            proc = psutil.Process(pid)
+            my_user = psutil.Process().username()
+            if proc.username() != my_user and os.getuid() != 0:
+                return True, f"proceso de otro usuario ({proc.username()})"
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+        except Exception:
+            pass
+        pname_lower = pname.lower()
+        for kw in PROTECTED_KEYWORDS:
+            if kw.lower() in pname_lower:
+                return True, f"proceso crítico: '{kw}'"
+        return False, ""
+
+    def kill_selected_process(self, *args):
+        if self._killing:
+            return
+        row = self.list.get_selected_row()
+        if not row or not hasattr(row, "pid"):
+            return
+
+        pid = row.pid
+        pname = getattr(row, "pname", "desconocido")
+        puser = getattr(row, "puser", "")
+
+        is_protected, reason = self._is_protected(pid, pname, puser)
+        if is_protected:
+            self._show_dialog(
+                "¡ACCIÓN BLOQUEADA!",
+                f"El proceso '{pname}' (PID {pid}) no puede ser terminado.\n\n"
+                f"Motivo: {reason}\n\n"
+                f"Esta protección evita inestabilidad del sistema.",
+                "ENTENDIDO", None, danger=False
+            )
+            return
+
+        try:
+            proc = psutil.Process(pid)
+            if proc.name() != pname:
+                self._show_dialog(
+                    "PROCESO CAMBIÓ",
+                    f"El PID {pid} ya no corresponde a '{pname}'.\n\n"
+                    f"Ahora es: '{proc.name()}'\n\n"
+                    f"Actualiza la lista e intenta de nuevo.",
+                    "OK", None
+                )
+                return
+        except psutil.NoSuchProcess:
+            self._show_dialog(
+                "PROCESO YA NO EXISTE",
+                f"El proceso con PID {pid} ya no está en ejecución.",
+                "OK", None
+            )
+            return
+        except psutil.AccessDenied:
+            self._show_dialog(
+                "SIN PERMISOS",
+                f"No tienes permisos para terminar el proceso {pid}.\n\n"
+                f"Prueba con otro proceso o usa una terminal con sudo.",
+                "OK", None
+            )
+            return
+        except Exception as e:
+            self._show_dialog("ERROR", str(e), "OK", None)
+            return
+
+        def do_kill():
+            self._killing = True
+            try:
+                proc = psutil.Process(pid)
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except psutil.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        pass
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.AccessDenied:
+                self._show_dialog(
+                    "SIN PERMISOS",
+                    f"No se pudo terminar el proceso {pid}.",
+                    "OK", None
+                )
+            except Exception as e:
+                self._show_dialog("ERROR", str(e), "OK", None)
+            finally:
+                self._killing = False
+                GLib.timeout_add(300, self.update_metrics)
+
+        self._show_dialog(
+            "CONFIRMAR CIERRE",
+            f"¿Terminar el proceso?\n\n"
+            f"• Nombre: {pname}\n"
+            f"• PID: {pid}\n"
+            f"• Usuario: {puser or 'desconocido'}",
+            "MATAR PROCESO", do_kill, danger=True
+        )
+
+    def _show_dialog(self, title, desc, confirm_label, on_confirm, danger=False):
+        dialog = Gtk.Window(transient_for=self.window, modal=True)
+        dialog.set_default_size(420, 230)
+        dialog.set_resizable(False)
+        dialog.set_decorated(True)
+        dialog.set_title("RousWay")
+        dialog.add_css_class("rousway-window")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        dialog.set_child(box)
+
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("rousway-dialog-title")
+        box.append(t)
+
+        d = Gtk.Label(label=desc, xalign=0)
+        d.set_wrap(True)
+        d.set_max_width_chars(42)
+        d.add_css_class("rousway-dialog-desc")
+        box.append(d)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_box.set_halign(Gtk.Align.END)
+        box.append(btn_box)
+
+        if on_confirm is not None:
+            cancel_btn = Gtk.Button(label="CANCELAR")
+            cancel_btn.add_css_class("rousway-btn")
+            cancel_btn.connect("clicked", lambda b: dialog.destroy())
+            btn_box.append(cancel_btn)
+
+            confirm_btn = Gtk.Button(label=confirm_label)
+            if danger:
+                confirm_btn.add_css_class("rousway-btn-danger")
+            else:
+                confirm_btn.add_css_class("rousway-btn")
+
+            def do_confirm(b):
+                dialog.destroy()
+                on_confirm()
+            confirm_btn.connect("clicked", do_confirm)
+            btn_box.append(confirm_btn)
+        else:
+            ok_btn = Gtk.Button(label=confirm_label)
+            ok_btn.add_css_class("rousway-btn")
+            ok_btn.connect("clicked", lambda b: dialog.destroy())
+            btn_box.append(ok_btn)
+
+        dialog.present()
+
+    def key_pressed(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self.quit_app()
+            return True
+
+        focus_widget = self.window.get_focus()
+        is_in_search = False
+        w = focus_widget
+        while w:
+            if w == self.search:
+                is_in_search = True
+                break
+            w = w.get_parent()
+
+        if is_in_search:
+            if keyval == Gdk.KEY_Down:
+                first_row = self.list.get_row_at_index(0)
+                if first_row:
+                    self.list.select_row(first_row)
+                    first_row.grab_focus()
+                    return True
+            return False
+
+        row = self.list.get_selected_row()
+        idx = row.get_index() if row else -1
+
+        num_rows = 0
+        while self.list.get_row_at_index(num_rows) is not None:
+            num_rows += 1
+        max_idx = num_rows - 1
+
+        vadjustment = self.scroll.get_vadjustment()
+        value = vadjustment.get_value()
+        step = 60
+
+        if keyval == Gdk.KEY_Down:
+            if idx < max_idx:
+                next_row = self.list.get_row_at_index(idx + 1)
+                if next_row:
+                    self.list.select_row(next_row)
+                    next_row.grab_focus()
+            else:
+                vadjustment.set_value(min(value + step, vadjustment.get_upper() - vadjustment.get_page_size()))
+            return True
+        elif keyval == Gdk.KEY_Up:
+            if idx > 0:
+                prev_row = self.list.get_row_at_index(idx - 1)
+                if prev_row:
+                    self.list.select_row(prev_row)
+                    prev_row.grab_focus()
+            elif idx == 0:
+                self.search.grab_focus()
+            else:
+                vadjustment.set_value(max(value - step, vadjustment.get_lower()))
+            return True
+        elif keyval == Gdk.KEY_Delete:
+            self.kill_selected_process()
+            return True
+        elif keyval == Gdk.KEY_s:
+            # Toggle sort: mem → cpu → name → mem
+            cycle = {"mem": "cpu", "cpu": "name", "name": "mem"}
+            self._sorted_by = cycle.get(self._sorted_by, "mem")
+            self.refresh_list()
+            return True
+        elif keyval in (Gdk.KEY_Return, Gdk.KEY_ISO_Enter, Gdk.KEY_KP_Enter):
+            self.kill_selected_process()
+            return True
+        return False
+
+    def quit_app(self):
+        self._cancel_timer()
+        if self.window:
+            self.window.set_visible(False)
+        self.quit()
+
+
+if __name__ == "__main__":
+    app = RousWayMonitor()
+    app.run(sys.argv)

@@ -1,0 +1,172 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 28,
+    "spacing": 0,
+    "margin-top": 0,
+    "margin-left": 10,
+    "margin-right": 10,
+    "modules-left": [
+        "custom/debian",
+        "sway/workspaces",
+        "custom/player"
+    ],
+    "modules-center": [
+        "custom/clock"
+    ],
+    "modules-right": [
+        "tray",
+        "custom/keyboard",
+        "custom/wallpaper",
+        "custom/theme",
+        "custom/display",
+        "custom/updater",
+        "memory",
+        "pulseaudio",
+        "network",
+        "battery",
+        "custom/power"
+    ],
+    "custom/debian": {
+        "format": "\uf17c",
+        "tooltip": true,
+        "tooltip-format": "Debian",
+        "on-click": "rousway-launcher"
+    },
+    "sway/workspaces": {
+        "disable-scroll": false,
+        "all-outputs": false,
+        "format": "{icon}",
+        "format-icons": {
+            "1": "\udb80\udfa4",
+            "2": "\udb80\udfa7",
+            "3": "\udb80\udfaa",
+            "4": "\udb80\udfad",
+            "5": "\udb80\udfb1",
+            "6": "\udb80\udfb3",
+            "7": "\udb80\udfb6",
+            "8": "\udb80\udfb9",
+            "9": "\udb80\udfbc",
+            "10": "\udb83\udf7d",
+            "focused": "\u25cf",
+            "urgent": "\udb80\udca8",
+            "default": "\u25cb"
+        },
+        "persistent-workspaces": {
+            "1": [],
+            "2": [],
+            "3": [],
+            "4": [],
+            "5": []
+        }
+    },
+    "custom/player": {
+        "format": "\uf001",
+        "tooltip": true,
+        "tooltip-format": "Reproductor RousWay",
+        "on-click": "rousway-player"
+    },
+    "custom/clock": {
+        "exec": "printf '{\"text\":\"%s\"}\\n' \"$(date '+%H:%M')\"",
+        "interval": 1,
+        "return-type": "json",
+        "format": "{}",
+        "tooltip": true,
+        "tooltip-format": "\uf017  %A\\n%d %B %Y",
+        "on-click": "rousway-calendar"
+    },
+    "tray": {
+        "icon-size": 16,
+        "spacing": 6
+    },
+    "custom/keyboard": {
+        "format": "\udb80\udf0c",
+        "tooltip": true,
+        "tooltip-format": "Distribuci\u00f3n de teclado (RousWay)",
+        "on-click": "rousway-keyboard"
+    },
+    "custom/wallpaper": {
+        "format": "\uf03e",
+        "tooltip": true,
+        "tooltip-format": "Selector de Wallpapers (RousWay)",
+        "on-click": "rousway-wallpaper"
+    },
+    "custom/theme": {
+        "format": "\uf1fc",
+        "tooltip": true,
+        "tooltip-format": "Cambiar tema RousWay",
+        "on-click": "rousway-theme"
+    },
+    "custom/updater": {
+        "format": "\uf019",
+        "tooltip": true,
+        "tooltip-format": "Actualizar Sistema (RousWay)",
+        "on-click": "rousway-updater"
+    },
+    "memory": {
+        "interval": 3,
+        "format": "\uf2db",
+        "tooltip": true,
+        "tooltip-format": "RAM: {percentage}%",
+        "on-click": "rousway-monitor"
+    },
+    "pulseaudio": {
+        "format": "{icon}",
+        "format-muted": "\uf026",
+        "format-icons": {
+            "default": [
+                "\uf026",
+                "\uf027",
+                "\uf028"
+            ]
+        },
+        "tooltip": true,
+        "tooltip-format": "Volumen: {volume}%",
+        "on-click": "rousway-audiocontrol",
+        "on-scroll-up": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+    },
+    "network": {
+        "interface": "wlo1",
+        "format-wifi": "\uf1eb",
+        "format-ethernet": "\uf0e8",
+        "format-disconnected": "\uf05e",
+        "tooltip": true,
+        "tooltip-format-wifi": "Wi-Fi\\nConectado",
+        "tooltip-format-ethernet": "Ethernet\\nConectado",
+        "tooltip-format-disconnected": "Sin conexi\u00f3n"
+    },
+    "battery": {
+        "format": "{icon}",
+        "format-charging": "\udb80\udc84",
+        "format-full": "\udb80\udc79",
+        "format-icons": [
+            "\udb80\udc8e",
+            "\udb80\udc7a",
+            "\udb80\udc7b",
+            "\udb80\udc7c",
+            "\udb80\udc7d",
+            "\udb80\udc7e",
+            "\udb80\udc7f",
+            "\udb80\udc80",
+            "\udb80\udc81",
+            "\udb80\udc79"
+        ],
+        "tooltip": true,
+        "tooltip-format": "Bater\u00eda: {capacity}% \u2014 Clic: cambiar perfil",
+        "on-click": "rousway-perfiles"
+    },
+    "custom/power": {
+        "format": "\uf011",
+        "tooltip": true,
+        "tooltip-format": "Apagar\\nClick derecho: reiniciar",
+        "on-click": "rousway-powermenu",
+        "on-click-right": "rousway-powermenu"
+    },
+    "custom/display": {
+        "format": "\uf108",
+        "tooltip": true,
+        "tooltip-format": "Gestor de pantallas (RousWay)",
+        "on-click": "rousway-display"
+    }
+}
